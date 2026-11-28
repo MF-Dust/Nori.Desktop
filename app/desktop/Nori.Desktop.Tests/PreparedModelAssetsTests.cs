@@ -108,6 +108,15 @@ public sealed class PreparedModelAssetsTests : IDisposable
 		Assert.Equal(1, pixels!.Width);
 		Assert.Equal(1, pixels.Height);
 		Assert.Equal(4, pixels.Data.Length);
+
+		byte[] unpremul = [255, 128, 64, 128, 200, 150, 100, 0];
+		ModelPreparation.EnsurePremultipliedRgba(unpremul, Avalonia.Platform.AlphaFormat.Unpremul);
+		Assert.Equal(new byte[] { 128, 64, 32, 128, 0, 0, 0, 0 }, unpremul);
+
+		// 已预乘像素不得二次预乘，避免锁骨/颈部/嘴角半透明阴影出现灰黑轮廓线。
+		byte[] alreadyPremul = [128, 64, 32, 128];
+		ModelPreparation.EnsurePremultipliedRgba(alreadyPremul, Avalonia.Platform.AlphaFormat.Premul);
+		Assert.Equal(new byte[] { 128, 64, 32, 128 }, alreadyPremul);
 	}
 
 	[Fact]

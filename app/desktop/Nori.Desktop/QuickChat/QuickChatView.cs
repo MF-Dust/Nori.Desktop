@@ -29,12 +29,11 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 	private readonly HashSet<Task> _operations = [];
 	private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(16) };
 	private readonly QuickChatState _state = new();
-	private readonly StackPanel _bubblePanel = new() { Name = "QuickChatBubbles", Spacing = 8, Margin = new Thickness(0, 0, 0, 12) };
-	private readonly Grid _content = new() { RowDefinitions = new RowDefinitions("*,Auto,Auto,Auto,Auto"), HorizontalAlignment = HorizontalAlignment.Stretch };
+	private readonly StackPanel _bubblePanel = new() { Name = "QuickChatBubbles", Spacing = 8 };
+	private readonly Grid _content = new() { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*"), HorizontalAlignment = HorizontalAlignment.Stretch };
 	private readonly ScrollViewer _bubbleScroll = new()
 	{
 		Name = "QuickChatBubbleScroll",
-		Margin = new Thickness(0, 0, 0, 8),
 		HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
 		VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 	};
@@ -130,7 +129,7 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 		Padding = new Thickness(12, 8),
 		CornerRadius = new CornerRadius(NoriMetrics.RadiusLg),
 		Background = QuickChatPalette.Error,
-		Margin = new Thickness(0, 0, 0, 8),
+		Margin = new Thickness(0, 8, 0, 0),
 		IsVisible = false,
 	};
 	private readonly Border _approval = new()
@@ -141,7 +140,7 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 		Background = QuickChatPalette.Error,
 		BorderBrush = QuickChatPalette.PlayerBorder,
 		BorderThickness = new Thickness(1),
-		Margin = new Thickness(0, 0, 0, 8),
+		Margin = new Thickness(0, 8, 0, 0),
 		IsVisible = false,
 	};
 	private readonly TextBlock _approvalTitle = Text("", NoriMetrics.FontXs, FontWeight.SemiBold, QuickChatPalette.PlayerText);
@@ -211,7 +210,7 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 		MaxWidth = 280;
 		// 聚焦缩放和多层阴影需要越过内容边界，窗口外层已预留安全边距。
 		ClipToBounds = false;
-		RenderTransformOrigin = new RelativePoint(0.5, 1, RelativeUnit.Relative);
+		RenderTransformOrigin = new RelativePoint(0.5, 0, RelativeUnit.Relative);
 		RenderTransform = _dragScale;
 		BubbleTypography.ApplyControl(this, NoriMetrics.FontBase);
 		Styles.Add(new StyleInclude(new Uri("avares://Nori.Desktop/")) { Source = new Uri("avares://Nori.Desktop/QuickChat/QuickChatTheme.axaml") });
@@ -464,18 +463,18 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 		_composerShell.RenderTransform = _composerScale;
 
 		BuildScanReadout();
-		// 分析和对话共用纵向滚动区域，空间不足时滚动，不再覆盖头像或输入框。
-		StackPanel messages = new();
+		// 输入条固定在顶行紧贴伴侣裁切下沿，状态提示与对话气泡向下展开，避免把伴侣半身像顶成悬空截断。
+		StackPanel messages = new() { Spacing = 8 };
 		messages.Children.Add(_scanReadout);
 		messages.Children.Add(_bubblePanel);
 		_bubbleScroll.Content = messages;
-		_content.Children.Add(_bubbleScroll);
-		Grid.SetRow(_error, 1); _content.Children.Add(_error);
-		Grid.SetRow(_approval, 2); _content.Children.Add(_approval);
-		_activity.Margin = new Thickness(4, 0, 4, 6);
+		Grid.SetRow(_composerShell, 0); _content.Children.Add(_composerShell);
+		_activity.Margin = new Thickness(4, 6, 4, 0);
 		_activity.IsVisible = false;
-		Grid.SetRow(_activity, 3); _content.Children.Add(_activity);
-		Grid.SetRow(_composerShell, 4); _content.Children.Add(_composerShell);
+		Grid.SetRow(_activity, 1); _content.Children.Add(_activity);
+		Grid.SetRow(_approval, 2); _content.Children.Add(_approval);
+		Grid.SetRow(_error, 3); _content.Children.Add(_error);
+		Grid.SetRow(_bubbleScroll, 4); _content.Children.Add(_bubbleScroll);
 		Content = _content;
 		AutomationProperties.SetLiveSetting(_bubblePanel, AutomationLiveSetting.Polite);
 		AutomationProperties.SetLiveSetting(_activity, AutomationLiveSetting.Polite);
@@ -495,7 +494,19 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 		RenderError();
 		RenderApproval();
 		RenderComposer();
+		InvalidateQuickChatMeasure();
 		DesiredLayoutChanged?.Invoke();
+	}
+
+	private void InvalidateQuickChatMeasure()
+	{
+		Visual? current = (Visual?)_bubbleScroll.Presenter ?? _bubbleScroll;
+		while (current is not null && !ReferenceEquals(current, this))
+		{
+			(current as Layoutable)?.InvalidateMeasure();
+			current = Avalonia.VisualTree.VisualExtensions.GetVisualParent(current);
+		}
+		InvalidateMeasure();
 	}
 
 	private void RenderBubbles()
@@ -520,7 +531,14 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 			visual.Render();
 		}
 		_bubblePanel.IsVisible = _bubbleViews.Count > 0;
+		UpdateBubbleScrollVisibility();
 		ResizeBubbles();
+	}
+
+	private void UpdateBubbleScrollVisibility()
+	{
+		bool hasMessages = _scanReadout.IsVisible || _bubblePanel.IsVisible;
+		_bubbleScroll.Margin = hasMessages ? new Thickness(0, 8, 0, 0) : default;
 	}
 
 	private void ResizeBubbles()
@@ -929,7 +947,7 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 				progress = reduceMotion ? 1 : Math.Clamp((now - exitStarted).TotalMilliseconds / 350, 0, 1);
 				double eased = Ease(progress);
 				Root.Opacity = 1 - eased;
-				_translate.Y = -60 * eased;
+				_translate.Y = 16 * eased;
 				_scale.ScaleX = _scale.ScaleY = 1 - (0.15 * eased);
 				Root.IsHitTestVisible = false;
 			}
@@ -938,7 +956,7 @@ public sealed partial class QuickChatView : UserControl, IDisposable
 				progress = reduceMotion ? 1 : Math.Clamp((now - _enteredAt).TotalMilliseconds / 400, 0, 1);
 				double eased = Ease(progress);
 				Root.Opacity = eased;
-				_translate.Y = 40 * (1 - eased);
+				_translate.Y = -12 * (1 - eased);
 				_scale.ScaleX = _scale.ScaleY = 0.9 + (0.1 * eased);
 			}
 		}

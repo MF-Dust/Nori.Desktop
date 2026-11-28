@@ -88,9 +88,38 @@ public sealed class RealtimeVoiceSession : IDisposable
 	private float[]? _pendingSamples;
 	private int _pendingChannels;
 	private int _pendingRate;
+	private sealed class CtsLease
+	{
+		private readonly CancellationTokenSource _cts;
+		private int _refs = 1;
+
+		public CtsLease(CancellationToken lifetime)
+		{
+			_cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+			Token = _cts.Token;
+		}
+
+		public CancellationToken Token { get; }
+		public bool IsCancellationRequested => Token.IsCancellationRequested;
+
+		public void AddRef() => Interlocked.Increment(ref _refs);
+
+		public void Cancel()
+		{
+			try { _cts.Cancel(); }
+			catch (ObjectDisposedException) { }
+		}
+
+		public void Release()
+		{
+			if (Interlocked.Decrement(ref _refs) == 0)
+				_cts.Dispose();
+		}
+	}
+
 	private RealtimeVoiceTurn? _activeTurn;
-	private CancellationTokenSource? _listenCts;
-	private CancellationTokenSource? _turnCts;
+	private CtsLease? _listenCts;
+	private CtsLease? _turnCts;
 	private Task? _listenTask;
 	private Task? _turnTask;
 	private IAudioCaptureDevice? _device;
@@ -295,7 +324,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 
 		Task ready;
 		Task? listenTask = null;
-		CancellationTokenSource listen;
+		CtsLease listen;
 		bool openCapture;
 		lock (_gate)
 		{
@@ -315,7 +344,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 			ResetInputLevelLocked();
 			_activity.ResetAll();
 			ClearAudioLocked();
-			listen = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+			listen = new CtsLease(_lifetime);
 			ReplaceListenLocked(listen);
 			SetPhaseLocked(RealtimeVoicePhase.Listening);
 			openCapture = _openDevice is not null && !_capturePaused;
@@ -348,7 +377,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 		Task? stream;
 		bool stopSpeech;
 		IAudioCaptureDevice? device;
-		CancellationTokenSource? listen;
+		CtsLease? listen;
 		lock (_gate)
 		{
 			if (_disposed) return;
@@ -385,9 +414,9 @@ public sealed class RealtimeVoiceSession : IDisposable
 			{
 				lock (_gate)
 				{
-					_listenCts?.Dispose();
+					_listenCts?.Release();
 					_listenCts = null;
-					_turnCts?.Dispose();
+					_turnCts?.Release();
 					_turnCts = null;
 				}
 			}
@@ -422,7 +451,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 		_stopSpeech();
 		bool resume;
 		IAudioCaptureDevice? device = null;
-		CancellationTokenSource? listen = null;
+		CtsLease? listen = null;
 		lock (_gate)
 		{
 			if (_phase != RealtimeVoicePhase.Interrupting) return true;
@@ -474,7 +503,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 	{
 		bool resume = false;
 		IAudioCaptureDevice? device = null;
-		CancellationTokenSource? listen = null;
+		CtsLease? listen = null;
 		lock (_gate)
 		{
 			_externalPlayback = held;
@@ -658,7 +687,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 	}
 
 	/// <summary>停止并放开设备。</summary>
-	public void Dispose() => Task.Run(() => StopCoreAsync(disposing: true)).GetAwaiter().GetResult();
+	public void Dispose() => StopCoreAsync(disposing: true).GetAwaiter().GetResult();
 
 	private void RejectBeforeOpen()
 	{
@@ -674,106 +703,115 @@ public sealed class RealtimeVoiceSession : IDisposable
 	private bool CanResumeLocked() =>
 		_tuning.Enabled && _tuning.Continuous && !_safeMode && !_tuning.InputDeviceInvalid && (_supportsDeviceSelection || _tuning.InputDeviceId.Length == 0);
 
-	private Task StartLoopLocked(CancellationTokenSource listen, bool recovering = false)
+	private Task StartLoopLocked(CtsLease listen, bool recovering = false)
 	{
 		TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		_loopRunning = true;
 		string deviceId = _tuning.InputDeviceId;
+		listen.AddRef();
 		_listenTask = Task.Run(() => ListenAsync(listen, ready, deviceId, recovering));
 		return ready.Task;
 	}
 
-	private async Task ListenAsync(CancellationTokenSource listen, TaskCompletionSource ready, string deviceId, bool recovering)
+	private async Task ListenAsync(CtsLease listen, TaskCompletionSource ready, string deviceId, bool recovering)
 	{
-		if (_ownership is not null && !_ownership.TryAcquire())
-		{
-			FailOpen(listen, ready, new InvalidOperationException("麦克风正被占用"), recovering);
-			lock (_gate) _loopRunning = false;
-			return;
-		}
-		bool acquired = _ownership is not null;
-		IAudioCaptureDevice? device = null;
+		bool transcribe = false;
+		bool resume = false;
 		try
 		{
-			listen.Token.ThrowIfCancellationRequested();
-			device = _openDevice!(deviceId.Length == 0 ? null : deviceId);
-			AudioFormat format = device.Open();
-			lock (_gate)
+			if (_ownership is not null && !_ownership.TryAcquire())
+			{
+				FailOpen(listen, ready, new InvalidOperationException("麦克风正被占用"), recovering);
+				return;
+			}
+			bool acquired = _ownership is not null;
+			IAudioCaptureDevice? device = null;
+			try
 			{
 				listen.Token.ThrowIfCancellationRequested();
-				_device = device;
-			}
-			ready.TrySetResult();
-			float[] buffer = new float[1024 * Math.Max(1, format.Channels)];
-			while (!listen.IsCancellationRequested)
-			{
-				int read;
-				try { read = device.Read(buffer, listen.Token); }
-				catch (OperationCanceledException) { break; }
-				if (listen.IsCancellationRequested) break;
-				if (read <= 0)
+				device = _openDevice!(deviceId.Length == 0 ? null : deviceId);
+				AudioFormat format = device.Open();
+				lock (_gate)
 				{
-					lock (_gate)
-					{
-						if (_stream is null || _phase != RealtimeVoicePhase.Listening || listen.IsCancellationRequested) break;
-					}
-					throw new AudioDeviceException("麦克风采集中断，本轮已结束");
+					listen.Token.ThrowIfCancellationRequested();
+					_device = device;
 				}
-				Observe(buffer.AsSpan(0, read), format.Channels, format.SampleRate);
-				bool keepListening;
-				lock (_gate) keepListening = !_capturePaused && CanCaptureInPhaseLocked();
-				if (!keepListening) break;
-			}
-		}
-		catch (Exception exception)
-		{
-			bool pausedByPlayback;
-			bool alreadyLeft;
-			lock (_gate)
-			{
-				pausedByPlayback = exception is OperationCanceledException
-					&& _externalPlayback
-					&& _phase == RealtimeVoicePhase.Listening;
-				alreadyLeft = _phase is RealtimeVoicePhase.Idle or RealtimeVoicePhase.Error;
-			}
-			if (pausedByPlayback)
-			{
-				// 打开设备时外面开始播放，这是暂停，不是启动失败。播完后再打开。
 				ready.TrySetResult();
+				float[] buffer = new float[1024 * Math.Max(1, format.Channels)];
+				while (!listen.IsCancellationRequested)
+				{
+					int read;
+					try { read = device.Read(buffer, listen.Token); }
+					catch (OperationCanceledException) { break; }
+					if (listen.IsCancellationRequested) break;
+					if (read <= 0)
+					{
+						lock (_gate)
+						{
+							if (_stream is null || _phase != RealtimeVoicePhase.Listening || listen.IsCancellationRequested) break;
+						}
+						throw new AudioDeviceException("麦克风采集中断，本轮已结束");
+					}
+					Observe(buffer.AsSpan(0, read), format.Channels, format.SampleRate);
+					bool keepListening;
+					lock (_gate) keepListening = !_capturePaused && CanCaptureInPhaseLocked();
+					if (!keepListening) break;
+				}
 			}
-			else if (!alreadyLeft)
+			catch (Exception exception)
 			{
-				FailOpen(listen, ready, exception, recovering && !ready.Task.IsCompleted);
+				bool pausedByPlayback;
+				bool alreadyLeft;
+				lock (_gate)
+				{
+					pausedByPlayback = exception is OperationCanceledException
+						&& _externalPlayback
+						&& _phase == RealtimeVoicePhase.Listening;
+					alreadyLeft = _phase is RealtimeVoicePhase.Idle or RealtimeVoicePhase.Error;
+				}
+				if (pausedByPlayback)
+				{
+					// 打开设备时外面开始播放，这是暂停，不是启动失败。播完后再打开。
+					ready.TrySetResult();
+				}
+				else if (!alreadyLeft)
+				{
+					FailOpen(listen, ready, exception, recovering && !ready.Task.IsCompleted);
+				}
+				else
+				{
+					ready.TrySetCanceled(listen.Token);
+				}
 			}
-			else
+			finally
 			{
-				ready.TrySetCanceled(listen.Token);
+				lock (_gate)
+				{
+					if (ReferenceEquals(_device, device)) _device = null;
+				}
+				try { device?.Dispose(); }
+				catch { /* 设备关闭失败不挡住占用释放。 */ }
+				if (acquired) _ownership?.Release();
 			}
 		}
 		finally
 		{
+			// 无论异常如何退出，都必须先完结启动等待并复位 _loopRunning，防止 StartAsync 永久挂起。
+			ready.TrySetCanceled(listen.Token);
 			lock (_gate)
 			{
-				if (ReferenceEquals(_device, device)) _device = null;
+				_loopRunning = false;
+				transcribe = _phase == RealtimeVoicePhase.Transcribing;
+				resume = _resumeWhenLoopExits && CanCaptureInPhaseLocked() && !_capturePaused;
+				_resumeWhenLoopExits = false;
 			}
-			try { device?.Dispose(); }
-			catch { /* 设备关闭失败不挡住占用释放。 */ }
-			if (acquired) _ownership?.Release();
-		}
-		bool transcribe;
-		bool resume;
-		lock (_gate)
-		{
-			_loopRunning = false;
-			transcribe = _phase == RealtimeVoicePhase.Transcribing;
-			resume = _resumeWhenLoopExits && CanCaptureInPhaseLocked() && !_capturePaused;
-			_resumeWhenLoopExits = false;
+			listen.Release();
 		}
 		if (transcribe) BeginTranscribe();
 		else if (resume) ResumeLoop();
 	}
 
-	private void FailOpen(CancellationTokenSource listen, TaskCompletionSource ready, Exception exception, bool recovering)
+	private void FailOpen(CtsLease listen, TaskCompletionSource ready, Exception exception, bool recovering)
 	{
 		string message = exception is OperationCanceledException
 			? "实时语音启动已取消"
@@ -825,7 +863,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 
 	private void BeginLoopLocked()
 	{
-		CancellationTokenSource listen = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+		CtsLease listen = new(_lifetime);
 		ReplaceListenLocked(listen);
 		_ = StartLoopLocked(listen, recovering: true).ContinueWith(
 			static task => _ = task.Exception, CancellationToken.None,
@@ -885,7 +923,9 @@ public sealed class RealtimeVoiceSession : IDisposable
 				int sampleRate = _pendingRate;
 				RealtimeStreamingUtterance? stream = _stream;
 				RealtimeVoiceSettings settings = _turnSettings;
-				_turnTask = Task.Run(() => RunTurnAsync(turn, samples, sampleRate, channels, handler, stream, settings));
+				CtsLease? turnLease = _turnCts;
+				turnLease?.AddRef();
+				_turnTask = Task.Run(() => RunTurnAsync(turn, turnLease, samples, sampleRate, channels, handler, stream, settings));
 				return;
 			}
 			Array.Clear(samples);
@@ -898,6 +938,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 
 	private async Task RunTurnAsync(
 		RealtimeVoiceTurn turn,
+		CtsLease? turnLease,
 		float[] samples,
 		int sampleRate,
 		int channels,
@@ -1005,7 +1046,11 @@ public sealed class RealtimeVoiceSession : IDisposable
 			}
 			PublishPhase();
 		}
-		finally { Array.Clear(samples); }
+		finally
+		{
+			Array.Clear(samples);
+			turnLease?.Release();
+		}
 	}
 
 	private void FinishTurn(long generation, RealtimeVoicePhase expected)
@@ -1216,7 +1261,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 	private void HandleStreamingOverflowAbort(long expectedGeneration, RealtimeStreamingUtterance expectedStream)
 	{
 		IAudioCaptureDevice? device;
-		CancellationTokenSource? listen;
+		CtsLease? listen;
 		lock (_gate)
 		{
 			if (_phase != RealtimeVoicePhase.Listening
@@ -1344,23 +1389,21 @@ public sealed class RealtimeVoiceSession : IDisposable
 			stream.Abort();
 			_stream = null;
 		}
-		try { _turnCts?.Cancel(); }
-		catch (ObjectDisposedException) { }
+		_turnCts?.Cancel();
 		ClearTranscriptLocked();
 	}
 
 	private void ReplaceTurnLocked()
 	{
 		CancelTurnLocked();
-		_turnCts?.Dispose();
-		_turnCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
+		_turnCts?.Release();
+		_turnCts = new CtsLease(_lifetime);
 	}
 
-	private void ReplaceListenLocked(CancellationTokenSource listen)
+	private void ReplaceListenLocked(CtsLease listen)
 	{
-		try { _listenCts?.Cancel(); }
-		catch (ObjectDisposedException) { }
-		_listenCts?.Dispose();
+		_listenCts?.Cancel();
+		_listenCts?.Release();
 		_listenCts = listen;
 	}
 
@@ -1383,7 +1426,7 @@ public sealed class RealtimeVoiceSession : IDisposable
 	private void StopDevice(long generation, RealtimeVoicePhase phase)
 	{
 		IAudioCaptureDevice? device;
-		CancellationTokenSource? listen;
+		CtsLease? listen;
 		lock (_gate)
 		{
 			if (generation != _generation || phase != _phase) return;
@@ -1395,10 +1438,9 @@ public sealed class RealtimeVoiceSession : IDisposable
 	}
 
 	/// <summary>只停调用方已经摘下的那一路，避免停到停止之后新打开的监听。</summary>
-	private static void StopCaptured(CancellationTokenSource? listen, IAudioCaptureDevice? device = null)
+	private static void StopCaptured(CtsLease? listen, IAudioCaptureDevice? device = null)
 	{
-		try { listen?.Cancel(); }
-		catch (ObjectDisposedException) { }
+		listen?.Cancel();
 		try { device?.Stop(); }
 		catch (ObjectDisposedException) { }
 	}

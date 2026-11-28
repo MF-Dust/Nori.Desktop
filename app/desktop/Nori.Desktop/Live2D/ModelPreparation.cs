@@ -363,7 +363,29 @@ public static class ModelPreparation
 		{
 			Marshal.Copy(framebuffer.Address + row * framebuffer.RowBytes, data, row * rowBytes, rowBytes);
 		}
+		// CopyPixels 仅按帧缓冲转换通道顺序而不转换 AlphaFormat；若源位图为非预乘 Alpha，需显式预乘。
+		EnsurePremultipliedRgba(data, bitmap.AlphaFormat);
 		return new TexturePixels(size.Width, size.Height, data);
+	}
+
+	internal static void EnsurePremultipliedRgba(Span<byte> rgba, AlphaFormat? sourceAlpha)
+	{
+		if (sourceAlpha != AlphaFormat.Unpremul) return;
+		for (int offset = 0; offset + 3 < rgba.Length; offset += 4)
+		{
+			int alpha = rgba[offset + 3];
+			if (alpha == 255) continue;
+			if (alpha == 0)
+			{
+				rgba[offset] = 0;
+				rgba[offset + 1] = 0;
+				rgba[offset + 2] = 0;
+				continue;
+			}
+			rgba[offset] = (byte)((rgba[offset] * alpha + 127) / 255);
+			rgba[offset + 1] = (byte)((rgba[offset + 1] * alpha + 127) / 255);
+			rgba[offset + 2] = (byte)((rgba[offset + 2] * alpha + 127) / 255);
+		}
 	}
 
 	private static ExpressionBlendMode NormaliseBlend(string? raw) => raw?.ToLowerInvariant() switch

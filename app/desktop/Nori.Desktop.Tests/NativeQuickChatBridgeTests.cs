@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Nori.Core.Agent;
 using Nori.Desktop.Bridge;
@@ -113,5 +114,79 @@ public partial class BridgeCommandsTests
 		string history = page.GetRawText();
 		Assert.Contains("quick message", history, StringComparison.Ordinal);
 		Assert.Contains("quick reply", history, StringComparison.Ordinal);
+	});
+
+	[Theory]
+	[InlineData(1.0)]
+	[InlineData(1.25)]
+	[InlineData(1.5)]
+	[InlineData(2.0)]
+	public void QuickChatComposerAlignsFlushWithPetViewportBottomAcrossScales(double scale)
+	{
+		Avalonia.PixelRect work = new(0, 0, 3840, 2160);
+		Avalonia.PixelPoint petPos = new(600, 400);
+		Avalonia.Size petSize = new(280, 190);
+		Nori.Desktop.QuickChat.QuickChatPlacement idle = Nori.Desktop.QuickChat.QuickChatLayout.Calculate(
+			petPos, petSize, scale, work, 74);
+		Nori.Desktop.QuickChat.QuickChatPlacement expanded = Nori.Desktop.QuickChat.QuickChatLayout.Calculate(
+			petPos, petSize, scale, work, 240);
+
+		int petBottom = petPos.Y + (int)Math.Round(petSize.Height * scale);
+		int composerTop = idle.Position.Y + (int)Math.Round(Nori.Desktop.QuickChat.QuickChatLayout.ShadowMargin * scale);
+		Assert.Equal(petBottom, composerTop);
+		Assert.Equal(idle.Position.Y, expanded.Position.Y);
+	}
+
+	[Fact]
+	public Task QuickChatKeepsComposerAnchoredAtTopAndGrowsBubblesDownward() => WithSettingsUiAsync(async () =>
+	{
+		QuickChatWindow window = new(_services);
+		try
+		{
+			window.Show();
+			window.UpdateLayout();
+
+			double idleHeight = window.MeasureContentHeight(400);
+			Assert.Equal(
+				Nori.Desktop.QuickChat.QuickChatLayout.ComposerHeight + Nori.Desktop.QuickChat.QuickChatLayout.ShadowMargin * 2,
+				idleHeight,
+				4);
+
+			Border composeBar = Avalonia.VisualTree.VisualExtensions
+				.GetVisualDescendants(window)
+				.OfType<Border>()
+				.Single(control => control.Name == "QuickChatComposeBar");
+			ScrollViewer bubbleScroll = Avalonia.VisualTree.VisualExtensions
+				.GetVisualDescendants(window)
+				.OfType<ScrollViewer>()
+				.Single(control => control.Name == "QuickChatBubbleScroll");
+			Assert.Equal(0, bubbleScroll.DesiredSize.Height, 4);
+			Assert.Equal(0, composeBar.TranslatePoint(default, window.Body)!.Value.Y, 4);
+
+			await window.Body.RefreshAsync();
+			DateTimeOffset now = DateTimeOffset.UtcNow;
+			Assert.True(window.Body.State.BeginSend("你好 Nori", now));
+			window.Body.State.AcceptSession("quick-layout-session", now);
+			window.Body.State.ApplyEvent(
+				JsonSerializer.SerializeToElement(new { type = "complete", sessionId = "quick-layout-session", message = new { text = "我在这里。" } }),
+				now);
+			double expandedHeight = window.MeasureContentHeight(400);
+			Assert.True(
+				expandedHeight > idleHeight,
+				$"idle={idleHeight}, expanded={expandedHeight}, bubbles={window.Body.State.Bubbles.Count}, scrollVis={bubbleScroll.IsVisible}, scrollDesired={bubbleScroll.DesiredSize}, bodyDesired={window.Body.DesiredSize}");
+			window.Body.Arrange(new Rect(0, 0, 280, expandedHeight - Nori.Desktop.QuickChat.QuickChatLayout.ShadowMargin * 2));
+
+			Assert.True(bubbleScroll.DesiredSize.Height > 0);
+			double composeY = composeBar.TranslatePoint(default, window.Body)!.Value.Y;
+			double scrollY = bubbleScroll.TranslatePoint(default, window.Body)!.Value.Y;
+			Assert.Equal(0, composeY, 4);
+			Assert.True(scrollY >= composeBar.Bounds.Height, $"composeY={composeY}, scrollY={scrollY}, composeH={composeBar.Bounds.Height}");
+		}
+		finally
+		{
+			await window.PrepareShutdownAsync();
+			window.AllowClose = true;
+			window.Close();
+		}
 	});
 }

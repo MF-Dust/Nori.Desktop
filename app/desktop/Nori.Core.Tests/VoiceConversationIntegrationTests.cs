@@ -509,6 +509,49 @@ public sealed class VoiceConversationIntegrationTests : IDisposable
 	}
 
 	[Fact]
+	public async Task E3_旧监听循环在被新轮次替换后退出时不会因已释放令牌挂起StartAsync()
+	{
+		TaskCompletionSource firstOpenEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		TaskCompletionSource releaseFirstOpen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		int openAttempt = 0;
+		int disposeCount = 0;
+
+		using RealtimeVoiceSession session = new(
+			() => RealtimeVoiceSettings.Defaults with { Enabled = true, Continuous = true },
+			false,
+			null,
+			() =>
+			{
+				if (Interlocked.Increment(ref openAttempt) == 1)
+				{
+					firstOpenEntered.TrySetResult();
+					releaseFirstOpen.Task.GetAwaiter().GetResult();
+				}
+				return new DisposableCountingCapture(() => Interlocked.Increment(ref disposeCount));
+			},
+			(_, _) => Task.FromResult("ok"),
+			() => { },
+			false);
+
+		Task firstStart = session.StartAsync();
+		await firstOpenEntered.Task.WaitAsync(Deadline);
+
+		// 模拟外部播放暂停采集并立即恢复：触发 ReplaceListenLocked 替换旧监听令牌，同时旧打开线程尚未退出。
+		session.SetPlaybackHold(true);
+		session.SetPlaybackHold(false);
+		releaseFirstOpen.TrySetResult();
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstStart.WaitAsync(Deadline));
+		await session.StopAsync().WaitAsync(Deadline);
+		Assert.Equal(RealtimeVoicePhase.Idle, session.Phase);
+
+		// 下一轮监听仍可正常启动与停止，证明 _loopRunning 未卡死且令牌未提前释放。
+		await session.StartAsync().WaitAsync(Deadline);
+		await session.StopAsync().WaitAsync(Deadline);
+		Assert.Equal(Volatile.Read(ref openAttempt), Volatile.Read(ref disposeCount));
+	}
+
+	[Fact]
 	public async Task E3_Agent已占用时不抢占旧会话并给出明确中文提示()
 	{
 		using AgentSessionCoordinator agentCoordinator = new();
@@ -869,8 +912,18 @@ public sealed class VoiceConversationIntegrationTests : IDisposable
 	private sealed class ControlledCapture : IAudioCaptureDevice
 	{
 		private readonly Channel<float[]> _chunks = Channel.CreateUnbounded<float[]>();
+		private CancellationTokenSource? _openCts;
+		private ArraySegment<float> _remainder;
 		public int DisposeCount { get; private set; }
-		public AudioFormat Open() => new(SampleRate, 1);
+
+		public AudioFormat Open()
+		{
+			_openCts?.Dispose();
+			_openCts = new CancellationTokenSource();
+			_remainder = default;
+			while (_chunks.Reader.TryRead(out _)) { }
+			return new(SampleRate, 1);
+		}
 
 		public async Task PushSpeechAsync(int milliseconds)
 		{
@@ -888,16 +941,30 @@ public sealed class VoiceConversationIntegrationTests : IDisposable
 
 		public int Read(Span<float> buffer, CancellationToken cancellationToken)
 		{
-			float[] next = _chunks.Reader.ReadAsync(cancellationToken).AsTask().GetAwaiter().GetResult();
-			int copy = Math.Min(buffer.Length, next.Length);
-			next.AsSpan(0, copy).CopyTo(buffer);
-			if (copy < next.Length)
-				_chunks.Writer.TryWrite(next[copy..]);
+			if (_remainder.Count == 0)
+			{
+				CancellationToken stopToken = _openCts?.Token ?? CancellationToken.None;
+				using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, stopToken);
+				float[] next = _chunks.Reader.ReadAsync(linked.Token).AsTask().GetAwaiter().GetResult();
+				_remainder = new ArraySegment<float>(next);
+			}
+			int copy = Math.Min(buffer.Length, _remainder.Count);
+			_remainder.AsSpan(0, copy).CopyTo(buffer);
+			_remainder = copy < _remainder.Count ? _remainder.Slice(copy) : default;
 			return copy;
 		}
 
-		public void Stop() { }
-		public void Dispose() => DisposeCount++;
+		public void Stop()
+		{
+			try { _openCts?.Cancel(); }
+			catch (ObjectDisposedException) { }
+		}
+
+		public void Dispose()
+		{
+			DisposeCount++;
+			Stop();
+		}
 	}
 
 	private sealed class DisposableCountingCapture(Action onDispose) : IAudioCaptureDevice

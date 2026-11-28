@@ -224,6 +224,8 @@ public sealed class PetGlControl : OpenGlControlBase
 			scene.BeginDraw();
 			try
 			{
+				_glApi.Disable(_glApi.GL_SCISSOR_TEST);
+				_glApi.ColorMask(true, true, true, true);
 				gl.Viewport(0, 0, _sceneWidth, _sceneHeight);
 				gl.ClearColor(0, 0, 0, 0);
 				gl.Clear(GlConsts.GL_COLOR_BUFFER_BIT | GlConsts.GL_DEPTH_BUFFER_BIT);
@@ -234,20 +236,30 @@ public sealed class PetGlControl : OpenGlControlBase
 				scene.EndDraw();
 			}
 
-			gl.BindFramebuffer(_glApi.GL_FRAMEBUFFER, fb);
-			gl.Viewport(0, 0, viewportW, viewportH);
-			gl.ClearColor(0, 0, 0, 0);
-			gl.Clear(GlConsts.GL_COLOR_BUFFER_BIT | GlConsts.GL_DEPTH_BUFFER_BIT);
-			if (_runtime.ShadowEnabled) shadowApplied = quad.DrawShadow(scene.ColorBuffer);
-			quad.Draw(scene.ColorBuffer, 1, 1, 1, 1);
+			using (new GlStateScope(_glApi))
+			{
+				gl.BindFramebuffer(_glApi.GL_FRAMEBUFFER, fb);
+				_glApi.Disable(_glApi.GL_SCISSOR_TEST);
+				_glApi.ColorMask(true, true, true, true);
+				gl.Viewport(0, 0, viewportW, viewportH);
+				gl.ClearColor(0, 0, 0, 0);
+				gl.Clear(GlConsts.GL_COLOR_BUFFER_BIT | GlConsts.GL_DEPTH_BUFFER_BIT);
+				if (_runtime.ShadowEnabled) shadowApplied = quad.DrawShadow(scene.ColorBuffer);
+				quad.Draw(scene.ColorBuffer, 1, 1, 1, 1);
+			}
 		}
 		else
 		{
-			gl.BindFramebuffer(_glApi.GL_FRAMEBUFFER, fb);
-			gl.Viewport(0, 0, viewportW, viewportH);
-			gl.ClearColor(0, 0, 0, 0);
-			gl.Clear(GlConsts.GL_COLOR_BUFFER_BIT | GlConsts.GL_DEPTH_BUFFER_BIT);
-			_runtime.RenderFrame(span, viewportW, viewportH, Bounds.Width, Bounds.Height);
+			using (new GlStateScope(_glApi))
+			{
+				gl.BindFramebuffer(_glApi.GL_FRAMEBUFFER, fb);
+				_glApi.Disable(_glApi.GL_SCISSOR_TEST);
+				_glApi.ColorMask(true, true, true, true);
+				gl.Viewport(0, 0, viewportW, viewportH);
+				gl.ClearColor(0, 0, 0, 0);
+				gl.Clear(GlConsts.GL_COLOR_BUFFER_BIT | GlConsts.GL_DEPTH_BUFFER_BIT);
+				_runtime.RenderFrame(span, viewportW, viewportH, Bounds.Width, Bounds.Height);
+			}
 		}
 
 		_runtime.SetRenderSurfaceState(offscreen, shadowApplied, true);

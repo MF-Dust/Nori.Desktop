@@ -23,7 +23,7 @@ public sealed partial class QuickChatView
 	{
 		Name = "QuickChatScanReadout", IsVisible = false,
 		MaxWidth = 263, HorizontalAlignment = HorizontalAlignment.Left,
-		Padding = new Thickness(12, 8), Margin = new Thickness(0, 0, 0, 10),
+		Padding = new Thickness(12, 8),
 		CornerRadius = new CornerRadius(5, 5, 5, 2), BorderThickness = new Thickness(1),
 	};
 	private readonly TextBlock _scanText = new() { FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, FontFamily = NoriTypography.Scan };
@@ -127,6 +127,7 @@ public sealed partial class QuickChatView
 		bool visible = _scanFullText.Length > 0 && now < _scanReceivedAt.AddSeconds(30);
 		bool layout = _scanReadout.IsVisible != visible;
 		_scanReadout.IsVisible = visible;
+		UpdateBubbleScrollVisibility();
 		if (visible)
 		{
 			_scanHeader.Text = T("【分析芯片】", "[ANALYSIS CHIP]");
@@ -142,7 +143,11 @@ public sealed partial class QuickChatView
 		{
 			_scanFullText = ""; _scanCharacters = []; _scanText.Text = "";
 		}
-		if (layout) DesiredLayoutChanged?.Invoke();
+		if (layout)
+		{
+			InvalidateQuickChatMeasure();
+			DesiredLayoutChanged?.Invoke();
+		}
 	}
 
 	private void RenderScanButton(DateTimeOffset now)

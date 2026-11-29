@@ -448,9 +448,6 @@ public sealed partial class MemoryWindow
 		return _timelineQuery.Token;
 	}
 
-	/// <summary>测试用：返回当前时间线页条数，未加载则为 -1。</summary>
-	internal int TimelineTotalForTests => _timeline?.Total ?? -1;
-
 	private CancellationToken RestartTimelineDetailQuery()
 	{
 		_timelineDetailQuery?.Cancel();

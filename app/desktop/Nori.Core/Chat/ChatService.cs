@@ -172,18 +172,7 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 		using SqliteCommand command = connection.CreateCommand();
 		command.CommandText = "SELECT id, role, content, created_at FROM chat_messages ORDER BY id ASC";
 		using SqliteDataReader reader = command.ExecuteReader();
-		List<ChatMessage> messages = [];
-		while (reader.Read())
-		{
-			messages.Add(new ChatMessage
-			{
-				Id = reader.GetInt64(0),
-				Role = reader.GetString(1),
-				Content = reader.GetString(2),
-				CreatedAt = reader.GetString(3),
-			});
-		}
-		return (IReadOnlyList<ChatMessage>)messages;
+		return (IReadOnlyList<ChatMessage>)ReadMessages(reader);
 	});
 
 	/// <summary>
@@ -208,17 +197,7 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 		if (excludeToolFeedback) command.Parameters.AddWithValue("$feedbackPrefix", "【系统工具执行反馈 -%");
 		if (limit > 0) command.Parameters.AddWithValue("$limit", limit);
 		using SqliteDataReader reader = command.ExecuteReader();
-		List<ChatMessage> messages = [];
-		while (reader.Read())
-		{
-			messages.Add(new ChatMessage
-			{
-				Id = reader.GetInt64(0),
-				Role = reader.GetString(1),
-				Content = reader.GetString(2),
-				CreatedAt = reader.GetString(3),
-			});
-		}
+		List<ChatMessage> messages = ReadMessages(reader);
 		messages.Reverse();
 		return (IReadOnlyList<ChatMessage>)messages;
 	});
@@ -438,14 +417,6 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 		command.Parameters.AddWithValue("$until", coveredUntil);
 		command.Parameters.AddWithValue("$updatedAt", DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture));
 		return command.ExecuteNonQuery() > 0;
-	});
-
-	/// <summary>删除上下文压缩摘要 (下一轮按完整历史重新计算)。</summary>
-	public void ClearContextSummary() => _database.Locked(connection =>
-	{
-		using SqliteCommand command = connection.CreateCommand();
-		command.CommandText = "DELETE FROM chat_context_summary;";
-		command.ExecuteNonQuery();
 	});
 
 	/// <summary>读取指定 id 之后的最新 limit 条消息 (按时间正序)。</summary>

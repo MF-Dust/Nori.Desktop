@@ -3,8 +3,6 @@ namespace Nori.Core.Live2D;
 /// <summary>渲染质量策略当前生效的目标。</summary>
 public sealed record RenderQualityDecision
 {
-	public required Live2DQualityMode Mode { get; init; }
-	public required Live2DPowerSource PowerSource { get; init; }
 	public required string EffectiveQuality { get; init; }
 	public required int QualityLevel { get; init; }
 	public required int EffectiveFps { get; init; }
@@ -129,8 +127,6 @@ public sealed class RenderQualityPolicy
 
 		return new RenderQualityDecision
 		{
-			Mode = mode,
-			PowerSource = _powerSource,
 			EffectiveQuality = QualityName(level),
 			QualityLevel = level,
 			EffectiveFps = Math.Max(1, effectiveFps),

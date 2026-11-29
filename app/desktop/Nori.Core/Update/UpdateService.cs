@@ -292,16 +292,9 @@ public sealed class UpdateService : IDisposable
 	{
 		using HttpResponseMessage response = await SendAsync(url, token);
 		if (response.Content.Headers.ContentLength > 1024 * 1024) throw new InvalidOperationException("更新元数据大小超过 1 MiB 限制");
-		using Stream stream = await response.Content.ReadAsStreamAsync(token);
-		using MemoryStream output = new();
-		byte[] buffer = new byte[8192];
-		int count;
-		while ((count = await stream.ReadAsync(buffer.AsMemory(), token)) != 0)
-		{
-			if (output.Length + count > 1024 * 1024) throw new InvalidOperationException("更新元数据大小超过 1 MiB 限制");
-			output.Write(buffer, 0, count);
-		}
-		return Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length));
+		byte[] bytes = await Network.UrlAccessPolicy.ReadCappedBytesAsync(
+			response.Content, 1024 * 1024, static () => new InvalidOperationException("更新元数据大小超过 1 MiB 限制"), token);
+		return Encoding.UTF8.GetString(bytes);
 	}
 
 	private async Task DownloadAsync(UpdateManifest manifest, string path, IProgress<double>? progress, CancellationToken token)

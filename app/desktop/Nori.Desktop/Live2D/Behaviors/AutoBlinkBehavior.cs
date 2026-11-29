@@ -43,11 +43,10 @@ public sealed class AutoBlinkBehavior : IBehaviorPlugin
 
 	private static double RandomRange(double min, double max) => min + NextUnit() * (max - min);
 	private static double NextUnit() => RandomNumberGenerator.GetInt32(int.MaxValue) / (double)int.MaxValue;
-	private static float Clamp01(float v) => Math.Clamp(v, 0.0f, 1.0f);
 	private static double EaseOutQuad(double t) => 1.0 - (1.0 - t) * (1.0 - t);
 	private static double EaseInQuad(double t) => t * t;
 
-	internal static float ApplyBlinkFactor(float baseline, float factor) => baseline * Clamp01(factor);
+	internal static float ApplyBlinkFactor(float baseline, float factor) => baseline * Math.Clamp(factor, 0.0f, 1.0f);
 
 	internal float UpdateBlink(double dt)
 	{
@@ -66,7 +65,7 @@ public sealed class AutoBlinkBehavior : IBehaviorPlugin
 		{
 			_progress = Math.Min(1.0, _progress + dt / BlinkCloseDuration);
 			float eased = (float)EaseOutQuad(_progress);
-			float factor = Clamp01(1.0f - eased);
+			float factor = Math.Clamp(1.0f - eased, 0.0f, 1.0f);
 
 			if (_progress >= 1.0)
 			{
@@ -79,7 +78,7 @@ public sealed class AutoBlinkBehavior : IBehaviorPlugin
 
 		// 睁眼阶段
 		_progress = Math.Min(1.0, _progress + dt / _openDurationSeconds);
-		float openEased = Clamp01((float)EaseInQuad(_progress));
+		float openEased = Math.Clamp((float)EaseInQuad(_progress), 0.0f, 1.0f);
 
 		if (_progress >= 1.0)
 		{
@@ -112,7 +111,7 @@ public sealed class AutoBlinkBehavior : IBehaviorPlugin
 		float currentLeft = model.GetParameterValue(leftEyeOpenIndex);
 		float currentRight = model.GetParameterValue(rightEyeOpenIndex);
 
-		if (_phase == Phase.Idle && currentLeft <= 0.15f && currentRight <= 0.15f)
+		if (_phase == Phase.Idle && currentLeft <= Nori.Live2D.MotionEyeState.ClosedThreshold && currentRight <= Nori.Live2D.MotionEyeState.ClosedThreshold)
 		{
 			_progress = 0;
 			_delaySeconds = RandomRange(MinDelay, MaxDelay);

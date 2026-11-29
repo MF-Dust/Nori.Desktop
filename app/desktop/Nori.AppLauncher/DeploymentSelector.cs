@@ -5,7 +5,6 @@ namespace Nori.AppLauncher;
 
 /// <summary>槽内 deployment.json 的最小可信元数据。</summary>
 public sealed record DeploymentManifest(
-	int SchemaVersion,
 	string ProductVersion,
 	string NumericVersion,
 	int Revision,
@@ -13,7 +12,7 @@ public sealed record DeploymentManifest(
 	string Entrypoint);
 
 /// <summary>经过目录、manifest、入口与 RID 校验的部署槽。</summary>
-public sealed record DeploymentSelection(string PackageRoot, string DeploymentRoot, string Entrypoint, DeploymentManifest Manifest);
+public sealed record DeploymentSelection(string DeploymentRoot, string Entrypoint, DeploymentManifest Manifest);
 
 /// <summary>安全选择当前发布槽，不执行更新、不删除槽、不持有单实例锁。</summary>
 public static class DeploymentSelector
@@ -41,7 +40,7 @@ public static class DeploymentSelector
 					|| manifest.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture) != match.Groups["revision"].Value
 					|| !manifest.Rid.Equals(expectedRid, StringComparison.Ordinal)) continue;
 				string entrypoint = ResolveEntrypoint(directory, manifest.Entrypoint);
-				candidates.Add(new DeploymentSelection(root, directory, entrypoint, manifest));
+				candidates.Add(new DeploymentSelection(directory, entrypoint, manifest));
 			}
 			catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or ArgumentException)
 			{
@@ -57,7 +56,7 @@ public static class DeploymentSelector
 			.First();
 	}
 
-	public static DeploymentManifest ReadManifest(string deploymentRoot)
+	private static DeploymentManifest ReadManifest(string deploymentRoot)
 	{
 		string normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(deploymentRoot));
 		string slotName = Path.GetFileName(Path.TrimEndingDirectorySeparator(normalizedRoot));
@@ -80,7 +79,7 @@ public static class DeploymentSelector
 			|| revision < 0 || ContainsControl(product) || ContainsControl(numeric) || ContainsControl(rid) || ContainsControl(entrypoint)
 			|| Path.IsPathRooted(entrypoint) || entrypoint.Contains('\\') || entrypoint.Split('/').Any(part => part is "" or "." or ".."))
 			throw new InvalidOperationException($"部署 manifest 字段无效: {path}");
-		return new DeploymentManifest(schema, product, numeric, revision, rid, entrypoint);
+		return new DeploymentManifest(product, numeric, revision, rid, entrypoint);
 	}
 
 	private static string ResolveEntrypoint(string deploymentRoot, string relative)

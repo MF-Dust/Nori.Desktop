@@ -8,7 +8,7 @@ public sealed partial class BridgeCommands
 	private async Task<object?> UpdateVoiceSettingsAsync(JsonElement args)
 	{
 		var voiceOptions = ReadRealtimeVoiceOptions(args);
-		UpdateOptionalConfig(args, "volume", "audio_volume");
+		UpdateOptionalConfig(args, "volume", Nori.Core.Configuration.ConfigStore.KeyAudioVolume);
 		UpdateOptionalConfig(args, "ttsProvider", "tts_provider");
 		UpdateOptionalConfig(args, "ttsBaseUrl", "tts_base_url");
 		UpdateOptionalConfig(args, "ttsModel", "tts_model");
@@ -33,7 +33,7 @@ public sealed partial class BridgeCommands
 		foreach (var (key, value) in voiceOptions) UpdateConfigDirect(key, value);
 		if (_services.Runtime is { } runtime)
 		{
-			string raw = _services.Config.GetStringOr("audio_volume", "1");
+			string raw = _services.Config.GetStringOr(Nori.Core.Configuration.ConfigStore.KeyAudioVolume, "1");
 			if (double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double vol))
 			{
 				runtime.Voice.SetVolume(vol);

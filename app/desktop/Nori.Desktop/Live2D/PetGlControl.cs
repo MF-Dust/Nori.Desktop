@@ -280,9 +280,6 @@ public sealed class PetGlControl : OpenGlControlBase
 		ObserveSuccessfulFrame();
 	}
 
-	/// <summary>标记下一帧若绘制成功，就结束“沿用现有上下文”的重建阶段。</summary>
-	internal void ArmExistingContextResume() => _resumeExistingContext = true;
-
 	/// <summary>成功绘制一帧后，只把沿用现有上下文的重建阶段收成已恢复。</summary>
 	internal void ObserveSuccessfulFrame()
 	{
@@ -650,17 +647,6 @@ public sealed class PetGlControl : OpenGlControlBase
 		TimeSpan delay = _gpuBackoff.NextDelay(Now());
 		_runtime.WriteRenderSurfaceLog("warn", $"伴侣渲染表面暂停, {delay.TotalSeconds:0} 秒后重建", eventId);
 		_gpuRecovery = DispatcherTimer.RunOnce(RecoverFromGpuFailure, delay, DispatcherPriority.Background);
-	}
-
-	/// <summary>测试观测缝：是否已安排 GPU 故障后的表面重建。</summary>
-	internal bool GpuRecoveryPending => _gpuRecovery is not null;
-
-	/// <summary>测试观测缝：不等待退避计时，立即执行已安排的表面重建。</summary>
-	internal void RecoverFromGpuFailureNow()
-	{
-		if (_gpuRecovery is null) return;
-		_gpuRecovery.Dispose();
-		RecoverFromGpuFailure();
 	}
 
 	private void RecoverFromGpuFailure()

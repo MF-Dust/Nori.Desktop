@@ -11,41 +11,13 @@ public readonly record struct AudioProcessResult(
 	int OutputFrames);
 
 /// <summary>
-/// 统一连续音频流处理器抽象：
-/// 设备 PCM → 残余帧对齐与声道下混 → 跨块连续重采样 → PCM16 转换与电平计算。
-/// </summary>
-public interface IAudioStreamProcessor
-{
-	/// <summary>输入设备采样率（Hz）。</summary>
-	int SourceSampleRate { get; }
-
-	/// <summary>输入设备声道数。</summary>
-	int SourceChannels { get; }
-
-	/// <summary>输出单声道目标采样率（Hz）。</summary>
-	int TargetSampleRate { get; }
-
-	/// <summary>当前平滑后的标准化输入电平（0.0–1.0）。</summary>
-	double InputLevel { get; }
-
-	/// <summary>处理一批交错浮点设备样本。</summary>
-	AudioProcessResult Process(ReadOnlySpan<float> interleaved);
-
-	/// <summary>在音频流结束时冲刷残余重采样相位并清理内部状态。</summary>
-	AudioProcessResult Flush();
-
-	/// <summary>重置残余缓冲、重采样相位与输入电平。</summary>
-	void Reset();
-}
-
-/// <summary>
 /// 连续音频处理管线实现。
 ///
 /// 支持常见设备采样率（16 kHz / 24 kHz / 44.1 kHz / 48 kHz 等）、单声道与多声道均衡下混、
 /// 任意设备块大小（跨块保留不足一帧的残余声道样本不丢帧）、跨块线性插值连续重采样、
 /// 非有限值与超幅样本安全夹紧，以及 0.0–1.0 平滑输入电平输出。
 /// </summary>
-public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
+public sealed class ContinuousAudioProcessor
 {
 	private readonly StatefulLinearResampler _resampler;
 	private readonly float[] _residual;
@@ -65,22 +37,14 @@ public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
 		_residual = new float[sourceChannels];
 	}
 
-	/// <inheritdoc />
 	public int SourceSampleRate { get; }
 
-	/// <inheritdoc />
 	public int SourceChannels { get; }
 
-	/// <inheritdoc />
 	public int TargetSampleRate { get; }
 
-	/// <inheritdoc />
 	public double InputLevel => _inputLevel;
 
-	/// <summary>跨块重采样当前分数相位（0 ≤ Phase &lt; 1），供连续性与无漂移校验使用。</summary>
-	public double ResamplerPhase => _resampler.Phase;
-
-	/// <inheritdoc />
 	public AudioProcessResult Process(ReadOnlySpan<float> interleaved)
 	{
 		float[] mono = ProcessMono(interleaved, out double level);
@@ -93,7 +57,6 @@ public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
 		return new AudioProcessResult(resampled, pcm16, level, mono.Length, resampled.Length);
 	}
 
-	/// <inheritdoc />
 	public AudioProcessResult Flush()
 	{
 		if (_residualCount > 0)
@@ -111,7 +74,6 @@ public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
 		return new AudioProcessResult(flushed, pcm16, 0, 0, flushed.Length);
 	}
 
-	/// <inheritdoc />
 	public void Reset()
 	{
 		_resampler.Reset();
@@ -158,27 +120,7 @@ public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
 	}
 
 	/// <summary>冲刷末尾残余相位并输出 PCM16 小端字节。</summary>
-	public byte[] FlushToPcm16Bytes()
-	{
-		AudioProcessResult result = Flush();
-		return result.Pcm16Bytes;
-	}
-
-	/// <summary>冲刷末尾残余相位并输出 PCM16 样本数组。</summary>
-	public short[] FlushToPcm16Samples()
-	{
-		if (_residualCount > 0)
-		{
-			Array.Clear(_residual, 0, _residualCount);
-			_residualCount = 0;
-		}
-		_inputLevel = 0;
-		float[] flushed = _resampler.Flush();
-		if (flushed.Length == 0) return [];
-		short[] pcm16 = new short[flushed.Length];
-		ConvertToInt16(flushed, pcm16);
-		return pcm16;
-	}
+	public byte[] FlushToPcm16Bytes() => Flush().Pcm16Bytes;
 
 	/// <summary>将单个浮点样本安全转换为 PCM16 有符号整数（非有限值归零，超幅夹紧）。</summary>
 	public static short FloatToInt16(float sample)
@@ -207,29 +149,8 @@ public sealed class ContinuousAudioProcessor : IAudioStreamProcessor
 	}
 
 	/// <summary>将单声道浮点样本编码为 16 位单声道 WAV 字节。</summary>
-	internal static byte[] EncodeWaveFromMono(ReadOnlySpan<float> monoSamples, int sampleRate)
-	{
-		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
-		int dataBytes = checked(monoSamples.Length * 2);
-		byte[] output = new byte[44 + dataBytes];
-		Span<byte> span = output;
-
-		"RIFF"u8.CopyTo(span);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[4..], (uint)(36 + dataBytes));
-		"WAVE"u8.CopyTo(span[8..]);
-		"fmt "u8.CopyTo(span[12..]);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[16..], 16);
-		BinaryPrimitives.WriteUInt16LittleEndian(span[20..], 1);
-		BinaryPrimitives.WriteUInt16LittleEndian(span[22..], 1);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[24..], (uint)sampleRate);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[28..], (uint)(sampleRate * 2));
-		BinaryPrimitives.WriteUInt16LittleEndian(span[32..], 2);
-		BinaryPrimitives.WriteUInt16LittleEndian(span[34..], 16);
-		"data"u8.CopyTo(span[36..]);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[40..], (uint)dataBytes);
-		ConvertToInt16Bytes(monoSamples, span[44..]);
-		return output;
-	}
+	internal static byte[] EncodeWaveFromMono(ReadOnlySpan<float> monoSamples, int sampleRate) =>
+		WaveDecoder.EncodeMono(monoSamples, sampleRate);
 
 	private float[] DownmixWithResidual(ReadOnlySpan<float> interleaved, out double rawLevel)
 	{

@@ -68,7 +68,7 @@ public sealed partial class NativeSettingsPagePresenter
 		return panel;
 	}
 
-	private static string ParityText(string chinese, string english) => SettingsLocalization.IsEnglish ? english : chinese;
+	private static string ParityText(string chinese, string english) => SettingsLocalization.Text(chinese, english);
 
 	private static string PluginCapabilityLabel(PluginItem plugin, string capability) =>
 		PluginsSettingsViewModel.CapabilityLabel(plugin, capability) switch

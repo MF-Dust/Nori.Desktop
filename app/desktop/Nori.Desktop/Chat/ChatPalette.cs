@@ -25,9 +25,7 @@ internal static class ChatPalette
 	internal static readonly IBrush Danger = NoriThemeTokens.Brush("danger-text");
 	internal static readonly IBrush DangerFill = NoriThemeTokens.Brush("danger");
 	internal static readonly IBrush Disabled = NoriThemeTokens.Brush("text-disabled");
-	internal static readonly IBrush UserBackground = NoriThemeTokens.Brush("chat-user-bg");
 	internal static readonly IBrush UserText = NoriThemeTokens.Brush("chat-user-text");
-	internal static readonly IBrush AssistantBackground = NoriThemeTokens.Brush("chat-ai-bg");
 	internal static readonly IBrush AssistantText = NoriThemeTokens.Brush("chat-ai-text");
 	internal static readonly IBrush Line = NoriThemeTokens.Brush("line-subtle");
 	internal static readonly IBrush AssistantBorder = NoriThemeTokens.Brush("chat-ai-border");

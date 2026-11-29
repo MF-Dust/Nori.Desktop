@@ -55,8 +55,6 @@ public sealed class MemoryTransferService : IDisposable
 		ValidateLimits(_limits);
 	}
 
-	public MemoryTransferLimits Limits => _limits;
-
 	/// <summary>导出全部可迁移记忆，并在返回前校验 UTF-8 总大小。</summary>
 	public MemoryTransferExport ExportResult()
 	{

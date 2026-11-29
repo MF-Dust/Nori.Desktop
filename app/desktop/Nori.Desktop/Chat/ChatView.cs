@@ -69,7 +69,6 @@ public sealed partial class ChatView : UserControl, IDisposable
 	internal NativeChatState State => _state;
 	internal ChatComposer Composer => _composer;
 	internal string Language => _language;
-	internal string VoiceState => _voiceState;
 	internal bool HistoryLoaded => _loadedHistory;
 	private Task<JsonElement> ExecuteAsync(string command, object? args = null, CancellationToken cancellationToken = default) => _execute(command, args, cancellationToken);
 
@@ -231,15 +230,6 @@ public sealed partial class ChatView : UserControl, IDisposable
 			RenderHeader(); RenderStatus(); UpdateActions(); RenderDialog(); RenderLiveVoice();
 		}
 		FlushMessages();
-	}
-
-	/// <summary>仅把实时语音的最终识别文字加入可编辑草稿，不自动提交 AI 请求。</summary>
-	internal void AcceptRealtimeTranscript(string transcript)
-	{
-		Dispatcher.UIThread.VerifyAccess();
-		if (_disposed || _preparing) throw new InvalidOperationException("对话窗口正在关闭，无法接收语音转写");
-		_state.AppendTranscript(transcript);
-		FlushRender();
 	}
 
 	/// <summary>首次就绪需要完整快照和历史。并发刷新替换旧请求时等待最新请求完成。</summary>

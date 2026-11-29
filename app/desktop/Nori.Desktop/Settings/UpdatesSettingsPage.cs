@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Nori.Desktop.Settings.SettingsLocalization;
 using Nori.Desktop.Settings.Pages;
 
 namespace Nori.Desktop.Settings;
@@ -128,7 +129,6 @@ public sealed class UpdatesSettingsPage : SettingsPageBase
 		_fields[key] = AddAction(section, key, label, description, new SettingsCommand(command => _ = action()));
 
 	private static string Value(JsonElement snapshot, string name) => SettingsSnapshotReader.String(snapshot, "", "updater", name);
-	private static string Text(string chinese, string english) => SettingsLocalization.IsEnglish ? english : chinese;
 	private static string StateLabel(string state) => state.ToLowerInvariant() switch
 	{
 		"checking" => Text("正在检查", "Checking"),

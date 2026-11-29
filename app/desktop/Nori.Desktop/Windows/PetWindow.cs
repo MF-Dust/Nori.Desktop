@@ -180,11 +180,9 @@ public sealed class PetWindow : Window
 		}
 	}
 
-	/// <summary>显示伴侣短句气泡。</summary>
 	/// <summary>语音气泡。情绪表达通道要改它的描边色。</summary>
 	public PetSpeechOverlay SpeechOverlay => _speechOverlay;
 	public PetQuickChatLayout QuickChatLayout => _runtime.QuickChatLayout;
-	public Point QuickChatComposerAnchor => new(QuickChatLayout.ComposerAnchor.X, QuickChatLayout.ComposerAnchor.Y);
 
 	/// <summary>原生 Wayland 的输入框与模型放在同一顶层窗口内，不依赖全局定位。</summary>
 	internal void SetEmbeddedQuickChat(QuickChatSurface? surface)
@@ -200,8 +198,6 @@ public sealed class PetWindow : Window
 		}
 		ApplyWindowSize();
 	}
-
-	internal Size ModelViewportSize => new(_glControl.Bounds.Width, _glControl.Bounds.Height);
 
 	/// <summary>切换固定的 Quick Chat 头像视口。</summary>
 	public void SetQuickChatPresentation(bool enabled) => _runtime.SetQuickChatPresentation(enabled);
@@ -498,8 +494,8 @@ public sealed class PetWindow : Window
 	{
 		if (PlatformServices.Current.Session == SessionType.Wayland) return;
 		// ConfigValue 是 record, 直接 ToString() 会得到 "Integer { Value = 320 }", 必须走 GetStringOr
-		string posXVal = _services.Config.GetStringOr("pet_window_x", "");
-		string posYVal = _services.Config.GetStringOr("pet_window_y", "");
+		string posXVal = _services.Config.GetStringOr(Nori.Core.Configuration.ConfigStore.KeyPetWindowX, "");
+		string posYVal = _services.Config.GetStringOr(Nori.Core.Configuration.ConfigStore.KeyPetWindowY, "");
 
 		if (int.TryParse(posXVal, out int x) && int.TryParse(posYVal, out int y))
 		{
@@ -558,8 +554,8 @@ public sealed class PetWindow : Window
 		{
 			try
 			{
-				_services.Config.Set("pet_window_x", new Nori.Core.Configuration.ConfigValue.Text(x.ToString()));
-				_services.Config.Set("pet_window_y", new Nori.Core.Configuration.ConfigValue.Text(y.ToString()));
+				_services.Config.Set(Nori.Core.Configuration.ConfigStore.KeyPetWindowX, new Nori.Core.Configuration.ConfigValue.Text(x.ToString()));
+				_services.Config.Set(Nori.Core.Configuration.ConfigStore.KeyPetWindowY, new Nori.Core.Configuration.ConfigValue.Text(y.ToString()));
 			}
 			catch
 			{

@@ -125,9 +125,6 @@ public sealed partial class AppRuntime : IAsyncDisposable
 
 	public AgentEngine Engine { get; }
 
-	/// <summary>伴侣轻量互动 LLM 服务, 不进入聊天历史和工具链。</summary>
-	public PetInteractionReactionService PetInteraction => _petInteractionService;
-
 	/// <summary>当前快照版本号 (每次状态变更递增)</summary>
 	public int SnapshotVersion => Volatile.Read(ref _snapshotVersion);
 

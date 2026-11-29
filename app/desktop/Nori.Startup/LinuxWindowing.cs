@@ -77,9 +77,6 @@ internal static class LinuxWindowing
 		if (selected is not null) Environment.SetEnvironmentVariable("XMODIFIERS", selected);
 	}
 
-	/// <summary>当前会话总线是否已有 Avalonia 能连上的 Fcitx 门户或经典接口。</summary>
-	internal static bool SessionOwnsFcitx() => AnyBusNameOwned(DBusAddress.Session, FcitxBusNames);
-
 	private static bool IsDisabled(string? module) => string.Equals(module, "none", StringComparison.Ordinal);
 
 	private static bool IsDbusModule(string? module) => module is "fcitx" or "fcitx5" or "ibus";

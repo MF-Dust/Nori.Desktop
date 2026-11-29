@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Nori.Desktop.Settings.SettingsLocalization;
 using Avalonia.Threading;
 using Nori.Core.Voice.Realtime;
 
@@ -394,8 +395,6 @@ public sealed class VoiceSettingsPage : SettingsPageBase
 		catch (OperationCanceledException) { }
 		catch (Exception exception) { SetStatus(exception); }
 	}
-
-	private static string Text(string chinese, string english) => SettingsLocalization.IsEnglish ? english : chinese;
 
 	private async Task PickIndexTemplateAsync()
 	{

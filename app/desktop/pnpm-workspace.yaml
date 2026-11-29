@@ -7,5 +7,4 @@ overrides:
   "minimatch@10": "^11.0.1"
 
 allowBuilds:
-  '@sentry/cli': true
   esbuild: true

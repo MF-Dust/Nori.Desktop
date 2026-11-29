@@ -84,9 +84,6 @@ internal sealed class NoriAppearance
 	/// <summary>高亮强调色 (nori-teal-bright)。</summary>
 	internal IBrush TealBright => _brushes["nori-teal-bright"];
 
-	/// <summary>柔和强调色 (nori-teal-soft)。</summary>
-	internal IBrush TealSoft => _brushes["nori-teal-soft"];
-
 	/// <summary>强调色悬停与按下 (nori-teal-pressed)。</summary>
 	internal IBrush TealPressed => _brushes["nori-teal-pressed"];
 

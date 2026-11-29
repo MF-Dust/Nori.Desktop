@@ -46,10 +46,8 @@ internal static class ToastNativeApi
 	[DllImport("combase.dll")]
 	internal static extern int RoInitialize(int initType);
 
-	internal const int RoInitSingleThreaded = 0;
 	internal const int RoInitMultiThreaded = 1;
 	internal const int RpcEChangedMode = unchecked((int) 0x80010106);
-	internal const int SFalse = 1;
 
 	/// <summary>包一层 HSTRING，用完即删。WinRT 的字符串不归 GC 管。</summary>
 	internal sealed class HString : IDisposable

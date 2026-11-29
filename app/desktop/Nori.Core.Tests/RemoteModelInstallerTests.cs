@@ -51,8 +51,8 @@ public sealed class RemoteModelInstallerTests : IDisposable
 			: new HttpResponseMessage(HttpStatusCode.NotFound);
 	}));
 
-	private string[] ScratchDirectories() => Directory.Exists(Path.Combine(_dataDir, AppPaths.ResourcesDirName))
-		? Directory.GetDirectories(Path.Combine(_dataDir, AppPaths.ResourcesDirName), ".nori-*")
+	private string[] ScratchDirectories() => Directory.Exists(Path.Combine(_dataDir, AppStoragePaths.ResourcesDirName))
+		? Directory.GetDirectories(Path.Combine(_dataDir, AppStoragePaths.ResourcesDirName), ".nori-*")
 		: [];
 
 	[Fact]

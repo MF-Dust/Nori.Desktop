@@ -23,4 +23,37 @@ internal static class WindowClose
 			onFailure?.Invoke(exception);
 		}
 	}
+
+	internal static async Task CancelAndHideAsync(
+		WindowClosingEventArgs args,
+		Func<bool> allowClose,
+		WindowClosingGuard guard,
+		Func<Task<bool>> flushAsync,
+		Action hide,
+		Action<Exception>? onFailure = null)
+	{
+		if (allowClose()) return;
+		args.Cancel = true;
+		if (!guard.TryEnter()) return;
+		try
+		{
+			if (await flushAsync() && !allowClose()) hide();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException)
+		{
+			onFailure?.Invoke(exception);
+		}
+		finally
+		{
+			guard.Exit();
+		}
+	}
+}
+
+/// <summary>异步隐藏前保存期间的重入保护。</summary>
+internal sealed class WindowClosingGuard
+{
+	private bool _closing;
+	internal bool TryEnter() { if (_closing) return false; _closing = true; return true; }
+	internal void Exit() => _closing = false;
 }

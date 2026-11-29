@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Nori.Core.Logging;
 
 namespace Nori.PluginRuntime;
 
@@ -122,7 +121,6 @@ internal sealed record PluginRuntimeHostOptions
 	public PluginVersion HostVersion { get; init; } = new(1, 0, 0);
 	public bool DevelopmentHost { get; init; }
 	public bool SafeMode { get; init; }
-	public FileLogger? Logger { get; init; }
 	public IPluginPackagePicker? PackagePicker { get; init; }
 	public Action<PluginException>? OnError { get; init; }
 	public Action<PluginDescriptor, string, Exception?>? OnLog { get; init; }

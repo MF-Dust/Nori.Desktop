@@ -14,7 +14,6 @@ namespace Nori.Core.Memory;
 /// </summary>
 public sealed class MemoryService : IAsyncDisposable
 {
-	public const int MaxCacheSize = 250;
 	private const int EmbeddingQueueCapacity = 128;
 	private const int EmbeddingBatchSize = 32;
 	private const int MaxEmbeddingAttempts = 3;

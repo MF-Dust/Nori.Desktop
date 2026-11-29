@@ -20,7 +20,6 @@ public sealed class BehaviorContext
 	public bool IdleAnimationEnabled { get; set; } = true;
 	public bool ForceIdleEyeAnimation { get; set; } = true;
 	public bool AutoBlinkEnabled { get; set; } = true;
-	public bool ForceAutoBlinkEnabled { get; set; } = true;
 	public bool BeatSyncEnabled { get; set; }
 	public bool LipSyncEnabled { get; set; } = true;
 	public bool ExpressionEnabled { get; set; } = true;

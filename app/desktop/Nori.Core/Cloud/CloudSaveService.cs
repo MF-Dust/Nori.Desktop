@@ -174,7 +174,7 @@ public sealed class CloudSaveService(
 	/// <summary>期望是有限数值的配置基名。取值范围由各读取点自己夹取，这里只挡类型不对的值。</summary>
 	private static readonly HashSet<string> NumericKeys = new(StringComparer.Ordinal)
 	{
-		"audio_volume", "l2d_scale", "l2d_opacity", "l2d_render_scale",
+		ConfigStore.KeyAudioVolume, "l2d_scale", "l2d_opacity", "l2d_render_scale",
 		"proactive_idle_minutes",
 		"memory_recall_top_k", "memory_min_similarity", "memory_archive_threshold",
 		"memory_reflection_rounds", "memory_reflection_min_chars",

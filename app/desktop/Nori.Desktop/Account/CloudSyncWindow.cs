@@ -431,9 +431,6 @@ internal sealed class CloudSyncWindow : Window
 		button.Opacity = enabled ? 1 : 0.38;
 	}
 
-	/// <summary>视觉测试用：播放一次高亮段，不执行同步。</summary>
-	internal void TravelForTests(Ui.TetherDirection direction) => _tether.Travel(direction);
-
 	/// <summary>将 ISO 时刻转换为本地时间显示。原始格式不适合直接阅读。</summary>
 	internal static string Readable(string iso)
 	{

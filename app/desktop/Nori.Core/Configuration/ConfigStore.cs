@@ -347,9 +347,6 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 			: ReadSecretValue(key, stored.Value!, migrate: true);
 	}
 
-	/// <summary>判断敏感配置当前是否真正可用。</summary>
-	public bool IsSecretConfigured(string key) => ReadSecret(key).IsConfigured;
-
 	/// <summary>读取某个敏感配置的问题分类, 不包含值。</summary>
 	public SecretIssue? GetSecretIssue(string key) => _secretIssues.TryGetValue(key, out SecretIssue? issue) ? issue : null;
 

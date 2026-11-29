@@ -30,7 +30,7 @@ public static class ChatClientFactory
 		new ChatClientLlmAdapter(provider, httpClient);
 
 	/// <summary>按 provider 创建带生成参数 (思考档位、模型能力) 的适配器。</summary>
-	public static ILlmAdapter Create(LlmProvider provider, HttpClient httpClient, LlmGenerationOptions generation) =>
+	public static ILlmAdapter Create(LlmProvider provider, HttpClient httpClient, LlmGenerationOptions? generation) =>
 		new ChatClientLlmAdapter(provider, httpClient, generation);
 
 	/// <summary>

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { numericVersionFromProduct, validateNumericVersion, validateProductVersion, validateRevision } from "./version-validation.mjs";
+import { SUPPORTED_RIDS, numericVersionFromProduct, validateNumericVersion, validateProductVersion, validateRevision } from "./version-validation.mjs";
 
 const [rootArg, rid] = process.argv.slice(2);
 if (!rootArg || !rid) throw new Error("用法: validate-publish-structure.mjs <package-root> <rid>");
@@ -24,7 +24,7 @@ const scan = (path) => {
 	// eslint-disable-next-line security/detect-non-literal-fs-filename -- path来自受控发布根目录递归
 	for (const name of readdirSync(path)) scan(join(path, name));
 };
-if (!["win-x64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"].includes(rid)) fail(`RID 无效: ${rid}`);
+if (!SUPPORTED_RIDS.includes(rid)) fail(`RID 无效: ${rid}`);
 directory(root);
 scan(root);
 const rootLauncher = rid.startsWith("win-") ? join(root, "Nori.exe") : rid.startsWith("osx-") ? join(root, "Nori.app", "Contents", "MacOS", "Nori") : join(root, "Nori");

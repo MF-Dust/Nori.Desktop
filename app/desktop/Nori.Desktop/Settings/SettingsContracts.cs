@@ -767,12 +767,4 @@ public static class SettingsResources
 	public static readonly SettingsText SearchPlaceholder = new("搜索设置", "Search settings");
 	/// <summary>保存失败文案。</summary>
 	public static readonly SettingsText SaveFailed = new("设置保存失败，请检查输入后重试。", "Settings could not be saved. Check the input and retry.");
-	/// <summary>设置分组文案。</summary>
-	public static readonly SettingsText CoreGroup = new("核心", "Core");
-	/// <summary>感知分组文案。</summary>
-	public static readonly SettingsText PerceptionGroup = new("感知", "Perception");
-	/// <summary>扩展分组文案。</summary>
-	public static readonly SettingsText ExtendGroup = new("扩展", "Extensions");
-	/// <summary>系统分组文案。</summary>
-	public static readonly SettingsText SystemGroup = new("系统", "System");
 }

@@ -25,14 +25,17 @@ public static class AppStoragePathResolver
 		throw new InvalidOperationException("无法安全推断包根目录，请通过 Nori 启动器启动应用");
 	}
 
-	private static string? ResolveTrustedEnvironmentRoot()
+	/// <summary>校验发布槽启动环境变量并返回可信包根目录。</summary>
+	public static string ResolveTrustedPackageRoot()
 	{
 		string? rootValue = Environment.GetEnvironmentVariable("NORI_PACKAGE_ROOT");
-		if (string.IsNullOrWhiteSpace(rootValue)) return null;
+		string? deploymentValue = Environment.GetEnvironmentVariable("NORI_DEPLOYMENT_ROOT");
+		string? launcherValue = Environment.GetEnvironmentVariable("NORI_LAUNCHER_PATH");
+		string? executableValue = Environment.GetEnvironmentVariable("NORI_EXECUTABLE_PATH");
+		if (string.IsNullOrWhiteSpace(rootValue) || string.IsNullOrWhiteSpace(deploymentValue)
+			|| string.IsNullOrWhiteSpace(launcherValue) || string.IsNullOrWhiteSpace(executableValue))
+			throw new InvalidOperationException("缺少受信任的发布启动环境");
 		string root = Path.GetFullPath(rootValue);
-		string deploymentValue = Environment.GetEnvironmentVariable("NORI_DEPLOYMENT_ROOT") ?? "";
-		string launcherValue = Environment.GetEnvironmentVariable("NORI_LAUNCHER_PATH") ?? "";
-		string executableValue = Environment.GetEnvironmentVariable("NORI_EXECUTABLE_PATH") ?? "";
 		string deployment = Path.GetFullPath(deploymentValue);
 		string launcher = Path.GetFullPath(launcherValue);
 		string executable = Path.GetFullPath(executableValue);
@@ -47,14 +50,29 @@ public static class AppStoragePathResolver
 		if (!IsContained(deployment, root) || !string.Equals(Path.GetDirectoryName(deployment)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), PathComparison)
 			|| !SlotPattern.IsMatch(Path.GetFileName(deployment)) || !IsContained(baseDirectory, deployment) || !IsContained(process, deployment))
 			throw new InvalidOperationException("启动环境的发布包根、部署槽或宿主路径不可信");
-		string expectedLauncher = OperatingSystem.IsMacOS()
-			? Path.Combine(root, "Nori.app", "Contents", "MacOS", "Nori")
-			: Path.Combine(root, OperatingSystem.IsWindows() ? "Nori.exe" : "Nori");
+		string expectedLauncher = ExpectedLauncherPath(root);
 		if (!string.Equals(Path.GetFullPath(launcher), Path.GetFullPath(expectedLauncher), PathComparison)
 			|| !string.Equals(executable, process, PathComparison))
 			throw new InvalidOperationException("启动环境的 launcher 或宿主路径不可信");
 		return root;
 	}
+
+	/// <summary>返回当前可信发布槽对应的根启动器路径。</summary>
+	public static string ResolveTrustedLauncher()
+	{
+		string root = ResolveTrustedPackageRoot();
+		string launcher = ExpectedLauncherPath(root);
+		if (!IsContained(launcher, root) || !File.Exists(launcher) || (File.GetAttributes(launcher) & FileAttributes.ReparsePoint) != 0)
+			throw new InvalidOperationException("受信任的发布启动器不存在");
+		return launcher;
+	}
+
+	private static string? ResolveTrustedEnvironmentRoot() =>
+		string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NORI_PACKAGE_ROOT")) ? null : ResolveTrustedPackageRoot();
+
+	private static string ExpectedLauncherPath(string root) => OperatingSystem.IsMacOS()
+		? Path.Combine(root, "Nori.app", "Contents", "MacOS", "Nori")
+		: Path.Combine(root, OperatingSystem.IsWindows() ? "Nori.exe" : "Nori");
 
 	private static void EnsureCanonical(string path, bool directory)
 	{
@@ -73,12 +91,7 @@ public static class AppStoragePathResolver
 
 	private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-	private static bool IsContained(string path, string root)
-	{
-		string fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-		string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-		return string.Equals(fullPath, fullRoot, PathComparison) || fullPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, PathComparison);
-	}
+	private static bool IsContained(string path, string root) => AppStoragePaths.IsContained(path, root);
 
 	private static string? ValidatePublishedSlot(string directory)
 	{

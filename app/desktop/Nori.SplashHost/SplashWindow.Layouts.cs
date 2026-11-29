@@ -77,41 +77,33 @@ internal sealed partial class SplashWindow
 		return layout;
 	}
 
-	private Control Build365()
-	{
-		Grid layout = new() { Margin = new Thickness(16), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-		DockPanel header = new();
-		Button dismiss = Dismiss();
-		DockPanel.SetDock(dismiss, Dock.Right);
-		header.Children.Add(dismiss);
-		header.Children.Add(new Border
+	private Control Build365() => BuildCenteredFrame(
+		16,
+		new Border
 		{
 			Background = NoriThemeTokens.Brush("bg-selection"), CornerRadius = new CornerRadius(NoriMetrics.RadiusXs), Padding = new Thickness(8, 4),
 			HorizontalAlignment = HorizontalAlignment.Left, Child = Label("Nori", NoriMetrics.FontBase, "nori-teal-bright"),
-		});
-		layout.Children.Add(header);
-		Image logo = Logo(80);
-		Grid.SetRow(logo, 1);
-		layout.Children.Add(logo);
-		StackPanel status = Status();
-		Grid.SetRow(status, 2);
-		layout.Children.Add(status);
-		return layout;
-	}
+		},
+		Logo(80));
 
 	private Control BuildOffice(string version)
 	{
-		Grid layout = new() { Margin = new Thickness(28), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+		Control brand = Brand(version, 56);
+		brand.VerticalAlignment = VerticalAlignment.Center;
+		return BuildCenteredFrame(28, Label("NORI DESKTOP PET", NoriMetrics.FontXs, "nori-teal-bright"), brand);
+	}
+
+	private Control BuildCenteredFrame(double margin, Control badge, Control center)
+	{
+		Grid layout = new() { Margin = new Thickness(margin), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
 		DockPanel header = new();
 		Button dismiss = Dismiss();
 		DockPanel.SetDock(dismiss, Dock.Right);
 		header.Children.Add(dismiss);
-		header.Children.Add(Label("NORI DESKTOP PET", NoriMetrics.FontXs, "nori-teal-bright"));
+		header.Children.Add(badge);
 		layout.Children.Add(header);
-		Control brand = Brand(version, 56);
-		brand.VerticalAlignment = VerticalAlignment.Center;
-		Grid.SetRow(brand, 1);
-		layout.Children.Add(brand);
+		Grid.SetRow(center, 1);
+		layout.Children.Add(center);
 		StackPanel status = Status();
 		Grid.SetRow(status, 2);
 		layout.Children.Add(status);

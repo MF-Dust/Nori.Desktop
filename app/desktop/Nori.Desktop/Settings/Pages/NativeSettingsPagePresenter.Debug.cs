@@ -43,12 +43,6 @@ public sealed partial class NativeSettingsPagePresenter
 	/// <summary>调试页自动刷新间隔。性能读取与原有日志刷新共用这一次低频计时。</summary>
 	internal static readonly TimeSpan DebugRefreshInterval = TimeSpan.FromSeconds(2);
 
-	/// <summary>调试页计时器是否还在跑。</summary>
-	internal bool DebugRefreshActive => _debugRefreshTimer is not null;
-
-	/// <summary>执行一次与计时器相同的刷新。不可见时不读取性能。</summary>
-	internal void RunDebugRefreshTickForTests() => OnDebugRefreshTick(CancellationToken.None);
-
 	private void BuildDebug(StackPanel root, DebugSettingsViewModel viewModel)
 	{
 		StackPanel performance = CardBody(NativeSettingsResources.Get("perf.title"), NativeSettingsResources.Get("perf.subtitle"));

@@ -1,4 +1,9 @@
+using Nori.Core.Automation;
+
 namespace Nori.Core.Vision;
+
+/// <summary>读屏与选窗共用的顶层窗口，边界使用屏幕物理像素。</summary>
+internal sealed record VisionWindow(nint Handle, string Title, int ProcessId, AutomationBounds Bounds);
 
 /// <summary>一张已经编码好、可直接交给模型的截图。</summary>
 public sealed record CapturedScreen

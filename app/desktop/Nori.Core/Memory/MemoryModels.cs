@@ -129,7 +129,6 @@ public sealed record MemoryIndexStatus
 	public int Total { get; init; }
 	public string? LastError { get; init; }
 	public string? LastMaintenanceAt { get; init; }
-	public string? LastReflectionAt { get; init; }
 }
 
 /// <summary>记忆设置的领域 DTO。</summary>

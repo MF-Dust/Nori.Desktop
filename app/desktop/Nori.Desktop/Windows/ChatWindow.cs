@@ -13,7 +13,7 @@ namespace Nori.Desktop.Windows;
 public sealed class ChatWindow : Window
 {
 	private readonly NativeChatService _service;
-	private bool _closing;
+	private readonly WindowClosingGuard _closing = new();
 	private bool _prepared;
 
 	/// <summary>建立原生对话宿主和可复用正文。</summary>
@@ -55,16 +55,8 @@ public sealed class ChatWindow : Window
 	}
 
 	private void UpdateTitle() => Title = UiLanguage.IsEnglish(Body.Language) ? "Nori · Chat" : "Nori · 对话";
-	private async void OnClosing(object? sender, WindowClosingEventArgs args)
-	{
-		if (AllowClose) return;
-		args.Cancel = true;
-		if (_closing) return;
-		_closing = true;
-		try { await Body.PrepareHideAsync(); Hide(); }
-		catch (Exception exception) { Body.ReportFailure(exception); }
-		finally { _closing = false; }
-	}
+	private async void OnClosing(object? sender, WindowClosingEventArgs args) =>
+		await WindowClose.CancelAndHideAsync(args, () => AllowClose, _closing, async () => { await Body.PrepareHideAsync(); return true; }, Hide, Body.ReportFailure);
 	protected override void OnClosed(EventArgs e)
 	{
 		Body.LanguageChanged -= UpdateTitle; Body.Dispose(); _service.Dispose(); base.OnClosed(e);

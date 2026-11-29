@@ -34,9 +34,6 @@ public sealed class AgentCallbacks
 	/// <summary>流式文本增量 (已解析协议后的可见文本)</summary>
 	public Action<string>? OnTextChunk { get; init; }
 
-	/// <summary>完整协议解析发现增量投影不一致时的替换文本。</summary>
-	public Action<string>? OnTextCorrection { get; init; }
-
 	/// <summary>工具开始执行</summary>
 	public Action<string, JsonNode?>? OnToolExecuting { get; init; }
 
@@ -544,7 +541,6 @@ public sealed class AgentEngine
 				{
 					rawResponseText.Append(chunk);
 					StreamingTextProjection projection = projector.Push(chunk);
-					if (projection.IsCorrection) callbacks.OnTextCorrection?.Invoke(projection.FullText);
 					if (coalescer.Push(projection.Delta) is {Length: > 0} batch) EmitText(batch);
 				};
 				AgentTraceUsage? traceUsage = null;
@@ -624,8 +620,7 @@ public sealed class AgentEngine
 
 				IReadOnlyList<AgentProtocolItem> items = StreamingJsonParser.ParseComplete(stripped);
 				StreamingTextProjection correction = projector.Complete(items);
-				if (correction.IsCorrection) callbacks.OnTextCorrection?.Invoke(correction.FullText);
-				else if (await coalescer.FlushAsync(timeout.Token) is {Length: > 0} correctionBatch) EmitText(correctionBatch);
+				if (!correction.IsCorrection && await coalescer.FlushAsync(timeout.Token) is {Length: > 0} correctionBatch) EmitText(correctionBatch);
 				// 这一轮的工具调用先收齐再执行：安全级别的几条要并发跑（见
 				// ExecuteCallsAsync），所以不能在遍历里就地 await。
 				List<ProtocolToolCall> calls = [];
@@ -822,14 +817,6 @@ public sealed class AgentEngine
 			throw;
 		}
 	}
-
-	/// <summary>
-	/// 对端这一侧能调哪些工具。没接这条路或未启用时返回空列表。
-	/// </summary>
-	public Task<IReadOnlyList<Chat.LuoLiCore.LuoLiCoreTool>> ListRemoteToolsAsync(CancellationToken cancellationToken) =>
-		_luoLiCore is null
-			? Task.FromResult<IReadOnlyList<Chat.LuoLiCore.LuoLiCoreTool>>([])
-			: _luoLiCore.ListToolsAsync(cancellationToken);
 
 	/// <summary>
 	/// 清掉对端记着的这段对话。清空本地聊天记录时一起调用。
@@ -1091,7 +1078,7 @@ public static class AgentHistory
 	private const string FeedbackPrefix = "【系统工具执行反馈 -";
 
 	/// <summary>是否为旧版落库的工具反馈行 (不属于用户可见对话)。</summary>
-	public static bool IsToolFeedback(ChatMessage row) =>
+	internal static bool IsToolFeedback(ChatMessage row) =>
 		row.Role == "user" && row.Content.StartsWith(FeedbackPrefix, StringComparison.Ordinal);
 
 	/// <summary>

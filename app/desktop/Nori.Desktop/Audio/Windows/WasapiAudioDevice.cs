@@ -206,30 +206,15 @@ internal sealed class WasapiAudioDevice(string? deviceId = null) : IAudioDevice
 	}
 
 	/// <summary>把样本拷进 WASAPI 给的缓冲，顺带乘上音量。</summary>
-	private void CopyInto(IntPtr buffer, ReadOnlySpan<float> samples)
+	private unsafe void CopyInto(IntPtr buffer, ReadOnlySpan<float> samples)
 	{
 		double volume = Volume;
 		if (_floatFormat)
 		{
-			unsafe
-			{
-				float* target = (float*) buffer;
-				for (int index = 0; index < samples.Length; index++)
-					target[index] = (float) (samples[index] * volume);
-			}
+			PcmSampleScale.Apply(samples, new Span<float>((void*) buffer, samples.Length), volume);
 			return;
 		}
-
-		unsafe
-		{
-			short* target = (short*) buffer;
-			for (int index = 0; index < samples.Length; index++)
-			{
-				// 先夹再转：越界不夹会绕回成爆音。
-				double sample = Math.Clamp(samples[index] * volume, -1, 1);
-				target[index] = (short) Math.Round(sample * 32767);
-			}
-		}
+		PcmSampleScale.ToInt16(samples, new Span<short>((void*) buffer, samples.Length), volume);
 	}
 
 	/// <inheritdoc />

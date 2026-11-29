@@ -1,5 +1,6 @@
 export const VERSION_COMPONENT_MAX = 65535
 export const INT32_MAX = 2147483647
+export const SUPPORTED_RIDS = ["win-x64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"]
 
 export const numericVersionFromProduct = (productVersion) => {
 	if (productVersion === "Dev") return "0.0.0"

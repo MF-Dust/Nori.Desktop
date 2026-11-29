@@ -193,23 +193,14 @@ internal sealed class WasapiCaptureDevice(bool loopback = false, string? deviceI
 		return 0;
 	}
 
-	private void CopyOut(IntPtr data, Span<float> target)
+	private unsafe void CopyOut(IntPtr data, Span<float> target)
 	{
 		if (_floatFormat)
 		{
-			unsafe
-			{
-				float* source = (float*) data;
-				for (int index = 0; index < target.Length; index++) target[index] = source[index];
-			}
+			new ReadOnlySpan<float>((void*) data, target.Length).CopyTo(target);
 			return;
 		}
-
-		unsafe
-		{
-			short* source = (short*) data;
-			for (int index = 0; index < target.Length; index++) target[index] = source[index] / 32768f;
-		}
+		PcmSampleScale.FromInt16(new ReadOnlySpan<short>((void*) data, target.Length), target);
 	}
 
 	/// <inheritdoc />

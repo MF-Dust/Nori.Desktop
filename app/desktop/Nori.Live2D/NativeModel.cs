@@ -12,8 +12,6 @@ public sealed unsafe class NativeModel : IDisposable
 {
 	private readonly ModelMemory _memory;
 	private readonly IReadOnlyList<string> _parameterIds;
-	private readonly IReadOnlyList<string> _partIds;
-	private readonly IReadOnlyList<string> _drawableIds;
 	private readonly Dictionary<string, int> _parameters = new(StringComparer.Ordinal);
 	private readonly Dictionary<string, int> _parts = new(StringComparer.Ordinal);
 	private readonly Dictionary<string, int> _drawables = new(StringComparer.Ordinal);
@@ -53,8 +51,8 @@ public sealed unsafe class NativeModel : IDisposable
 		try
 		{
 			_parameterIds = ReadIds(NativeMethods.GetParameterIds(_memory), NativeMethods.GetParameterCount(_memory), _parameters);
-			_partIds = ReadIds(NativeMethods.GetPartIds(_memory), NativeMethods.GetPartCount(_memory), _parts);
-			_drawableIds = ReadIds(NativeMethods.GetDrawableIds(_memory), NativeMethods.GetDrawableCount(_memory), _drawables);
+			_ = ReadIds(NativeMethods.GetPartIds(_memory), NativeMethods.GetPartCount(_memory), _parts);
+			_ = ReadIds(NativeMethods.GetDrawableIds(_memory), NativeMethods.GetDrawableCount(_memory), _drawables);
 			NativeMethods.ReadCanvasInfo(_memory, out _canvasSize, out _, out _pixelsPerUnit);
 			if (!float.IsFinite(_pixelsPerUnit) || _pixelsPerUnit <= 0 ||
 				!float.IsFinite(_canvasSize.X) || _canvasSize.X <= 0 ||
@@ -74,8 +72,6 @@ public sealed unsafe class NativeModel : IDisposable
 	internal ModelMemory Memory => _memory;
 	public bool IsDisposed => _memory.IsClosed;
 	public IReadOnlyList<string> ParameterIds { get { CheckDisposed(); return _parameterIds; } }
-	public IReadOnlyList<string> PartIds { get { CheckDisposed(); return _partIds; } }
-	public IReadOnlyList<string> DrawableIds { get { CheckDisposed(); return _drawableIds; } }
 	public int ParameterCount { get { CheckDisposed(); return _parameterCount; } }
 	public int PartCount { get { CheckDisposed(); return _partCount; } }
 	public int DrawableCount { get { CheckDisposed(); return _drawableCount; } }
@@ -135,8 +131,6 @@ public sealed unsafe class NativeModel : IDisposable
 
 	public void AddParameterValue(int index, float value, float weight = 1) =>
 		SetParameterValue(index, GetParameterValue(index) + value * weight);
-	public void MultiplyParameterValue(int index, float value, float weight = 1) =>
-		SetParameterValue(index, GetParameterValue(index) * (1 + (value - 1) * weight));
 
 	public float GetPartOpacity(int index)
 	{
@@ -211,7 +205,6 @@ public sealed unsafe class NativeModel : IDisposable
 	public bool GetDrawableCulling(int index) => (GetDrawableConstantFlags(index) & 4) == 0;
 	public bool GetDrawableInvertedMask(int index) => (GetDrawableConstantFlags(index) & 8) != 0;
 	public bool GetDrawableDynamicFlagIsVisible(int index) => (GetDrawableDynamicFlags(index) & 1) != 0;
-	public bool GetDrawableDynamicFlagVertexPositionsDidChange(int index) => (GetDrawableDynamicFlags(index) & 32) != 0;
 	public bool IsUsingMasking()
 	{
 		CheckDisposed();

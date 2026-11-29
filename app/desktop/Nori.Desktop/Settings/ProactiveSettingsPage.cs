@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text.Json;
+using static Nori.Desktop.Settings.SettingsLocalization;
 using Avalonia.Threading;
 
 namespace Nori.Desktop.Settings;
@@ -473,6 +474,4 @@ public sealed class ProactiveSettingsPage : SettingsPageBase
 	}
 
 	internal void ReportActionFailure(Exception exception) => SetStatus(exception);
-
-	private static string Text(string chinese, string english) => SettingsLocalization.IsEnglish ? english : chinese;
 }

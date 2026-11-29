@@ -33,7 +33,6 @@ public sealed class SettingsFieldPresenter : ContentControl
 	private StackPanel? _editorStack;
 	private bool _updatingOptions;
 	private bool? _stacked;
-	private SettingsBrushPalette? _palette;
 
 	/// <summary>头像墙中单个头像的显示边长。</summary>
 	private const double AvatarSize = 40;
@@ -433,6 +432,6 @@ public sealed class SettingsFieldPresenter : ContentControl
 		}
 	}
 
-	private IBrush Brush(string key) => (_palette ??= new SettingsBrushPalette(this))[key];
+	private IBrush Brush(string key) => SettingsBrushes.Brush(this, key);
 
 }

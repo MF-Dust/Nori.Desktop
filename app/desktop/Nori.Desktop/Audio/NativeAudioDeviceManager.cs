@@ -7,7 +7,7 @@ using Nori.Desktop.Audio.Windows;
 
 namespace Nori.Desktop.Audio;
 
-internal sealed class NativeAudioDeviceManager() : IAudioDeviceManager, IAudioCaptureSource
+internal sealed class NativeAudioDeviceManager() : IAudioDeviceManager
 {
 	private const int MaxDeviceIdLength = 1024;
 	private const string BluetoothNote = "使用蓝牙麦克风时，系统可能从 A2DP 高音质播放切换到 HFP/免提双向模式，音质和声道数可能下降。可改用另一只麦克风以保留高音质播放。";

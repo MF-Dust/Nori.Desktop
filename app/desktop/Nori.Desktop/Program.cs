@@ -1,5 +1,4 @@
 using System;
-using System.Runtime.InteropServices;
 using Avalonia;
 using Nori.Core;
 using Nori.Core.Data;
@@ -27,57 +26,17 @@ internal static class Program
 
 	internal static void QueueActivation() => Interlocked.Exchange(ref _activationPending, 1);
 
-	internal static string RuntimeRid()
-	{
-		string rid = RuntimeInformation.RuntimeIdentifier;
-		if (rid.StartsWith("win-", StringComparison.Ordinal) || rid.StartsWith("linux-", StringComparison.Ordinal) || rid.StartsWith("osx-", StringComparison.Ordinal)) return rid;
-		string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
-		string architecture = RuntimeInformation.OSArchitecture switch
-		{
-			Architecture.X64 => "x64",
-			Architecture.Arm64 => "arm64",
-			_ => throw new InvalidOperationException("不支持的 CPU 架构"),
-		};
-		return $"{os}-{architecture}";
-	}
+	internal static string RuntimeRid() => LinuxStartupError.RuntimeRid();
 
 	/// <summary>原生图形驱动缓存随包隔离，避免复用用户目录中其他应用留下的 Mesa 缓存。</summary>
 	internal static void ConfigureGraphicsCache(AppStoragePaths paths) =>
 		PlatformServices.Current.ConfigureGraphicsCache(paths.ResourcesCacheDirectory);
 
-	[System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "S2486", Justification = "启动错误展示失败不能覆盖原始错误。")]
 	private static void ShowStartupError(string title, string message)
 	{
 		StartupSplash.Complete();
-		string safe = Nori.Core.Security.SensitiveDataRedactor.Redact(message);
-		if (OperatingSystem.IsWindows())
-		{
-			MessageBox(nint.Zero, safe, title, 0x10);
-			return;
-		}
-		if (OperatingSystem.IsMacOS())
-		{
-			try
-			{
-				System.Diagnostics.ProcessStartInfo alert = new("osascript") { UseShellExecute = false };
-				alert.ArgumentList.Add("-e");
-				alert.ArgumentList.Add("display alert (system attribute \"NORI_ALERT_TITLE\") message (system attribute \"NORI_ALERT_MESSAGE\")");
-				alert.Environment["NORI_ALERT_TITLE"] = title;
-				alert.Environment["NORI_ALERT_MESSAGE"] = safe;
-				// 可执行文件和脚本均为固定字面量，动态文本只通过环境变量传值。
-				using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(alert); // nosemgrep
-				if (process is null) throw new InvalidOperationException("无法显示启动错误");
-				process.WaitForExit(5000);
-				return;
-			}
-			catch { }
-		}
-		Console.Error.WriteLine($"{title}: {safe}");
-		LinuxStartupError.TryShow(title, safe);
+		LinuxStartupError.ShowPlatformError(title, Nori.Core.Security.SensitiveDataRedactor.Redact(message));
 	}
-
-	[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = CharSet.Unicode)]
-	private static extern int MessageBox(nint hWnd, string text, string caption, uint type);
 
 	private static void ActivateFirstInstance()
 	{

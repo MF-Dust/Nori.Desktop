@@ -220,17 +220,8 @@ public sealed partial class GitHubContributorCatalog : IAsyncDisposable
 
 	private static async Task<byte[]> ReadCappedBytesAsync(HttpContent content, long cap, CancellationToken cancellationToken)
 	{
-		await using Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-		using MemoryStream output = new();
-		byte[] buffer = new byte[16 * 1024];
-		while (true)
-		{
-			int read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-			if (read <= 0) break;
-			if (output.Length + read > cap) throw new InvalidDataException("头像超过大小上限");
-			output.Write(buffer, 0, read);
-		}
-		byte[] bytes = output.ToArray();
+		byte[] bytes = await Network.UrlAccessPolicy.ReadCappedBytesAsync(
+			content, cap, static () => new InvalidDataException("头像超过大小上限"), cancellationToken).ConfigureAwait(false);
 		if (!IsSupportedImage(bytes)) throw new InvalidDataException("头像不是受支持的图片格式");
 		return bytes;
 	}

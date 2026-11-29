@@ -31,9 +31,6 @@ public sealed partial class MemoryWindow
 	private long _transferVersion;
 	private bool _transferBusy;
 	private bool _importCommitting;
-	internal JsonElement ImportPreview => _importPreview;
-	internal string ImportDraftContent => _importContent;
-	internal string TransferError => _transferError.Text ?? "";
 
 	private Control BuildTransferPage()
 	{
@@ -220,18 +217,6 @@ public sealed partial class MemoryWindow
 		_importFileSize = loaded.size;
 		UpdateImportFileLabel();
 		Success(L("transfer.fileSelected"));
-	}
-
-	/// <summary>使用与文件选择器相同的限量流校验，供无对话框宿主验证复用。</summary>
-	internal async Task LoadTransferStreamAsync(Stream stream, string fileName, CancellationToken cancellationToken = default)
-	{
-		ResetImport();
-		long version = _transferVersion;
-		if (!fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(L("transfer.fileInvalidFormat"));
-		(string content, long size) = await ReadTransferContentAsync(stream, cancellationToken);
-		if (version != _transferVersion) return;
-		_importContent = content; _importFileName = fileName; _importFileSize = size;
-		UpdateImportFileLabel(); UpdateTransferActions();
 	}
 
 	/// <summary>限量读取真实流，防止文件元数据过时或恶意流突破导入边界。</summary>

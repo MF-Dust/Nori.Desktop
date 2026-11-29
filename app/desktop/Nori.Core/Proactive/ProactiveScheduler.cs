@@ -294,10 +294,6 @@ public sealed class ProactiveScheduler : IDisposable
 	}
 
 
-	/// <summary>手动触发一次主动发言 (供调试)</summary>
-	public void SayNow(string text, string motion = "wave", string expression = "Smile") =>
-		Message?.Invoke(new ProactiveMessage(text, motion, expression));
-
 	private void SafeTick()
 	{
 		try

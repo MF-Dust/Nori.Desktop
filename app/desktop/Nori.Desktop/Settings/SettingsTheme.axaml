@@ -2,7 +2,6 @@
 	<!-- 设置类窗口 (设置 / 模型 / 记忆 / 账号) 的语义画刷与侧栏导航；控件外观由全局 NoriControls.axaml 提供。 -->
 	<Styles.Resources>
 		<ResourceDictionary>
-			<StaticResource x:Key="SettingsWindowBrush" ResourceKey="NoriBgBaseBrush"/>
 			<StaticResource x:Key="SettingsSidebarBrush" ResourceKey="NoriBgSidebarBrush"/>
 			<StaticResource x:Key="SettingsCardBrush" ResourceKey="NoriBgCardBrush"/>
 			<StaticResource x:Key="SettingsBorderBrush" ResourceKey="NoriLineSubtleBrush"/>
@@ -15,9 +14,7 @@
 			<StaticResource x:Key="SettingsAccentBrush" ResourceKey="NoriNoriTealBrush"/>
 			<StaticResource x:Key="SettingsInputBrush" ResourceKey="NoriBgInputBrush"/>
 			<StaticResource x:Key="SettingsHoverBrush" ResourceKey="NoriBgDeepBrush"/>
-			<StaticResource x:Key="SettingsAccentForegroundBrush" ResourceKey="NoriOnTealBrush"/>
 			<StaticResource x:Key="SettingsIconForegroundBrush" ResourceKey="NoriTextMutedBrush"/>
-			<StaticResource x:Key="SettingsIconHighlightBrush" ResourceKey="NoriOverlay20Brush"/>
 			<StaticResource x:Key="NoriWindowSurfaceBrush" ResourceKey="NoriBgBaseBrush"/>
 		</ResourceDictionary>
 	</Styles.Resources>

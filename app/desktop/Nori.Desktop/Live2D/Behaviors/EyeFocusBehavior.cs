@@ -56,7 +56,6 @@ public sealed class EyeFocusBehavior : IBehaviorPlugin
 
 	private static double NextUnit() => RandomNumberGenerator.GetInt32(int.MaxValue) / (double)int.MaxValue;
 	private static float RandFloat(float min, float max) => min + (float)NextUnit() * (max - min);
-	private static float Lerp(float a, float b, float t) => a + (b - a) * t;
 
 	public void Execute(BehaviorContext ctx)
 	{
@@ -81,7 +80,7 @@ public sealed class EyeFocusBehavior : IBehaviorPlugin
 		float curX = model.GetParameterValue(eyeBallXIndex);
 		float curY = model.GetParameterValue(eyeBallYIndex);
 
-		model.SetParameterValue(eyeBallXIndex, Lerp(curX, _focusTarget.X, 0.3f));
-		model.SetParameterValue(eyeBallYIndex, Lerp(curY, _focusTarget.Y, 0.3f));
+		model.SetParameterValue(eyeBallXIndex, float.Lerp(curX, _focusTarget.X, 0.3f));
+		model.SetParameterValue(eyeBallYIndex, float.Lerp(curY, _focusTarget.Y, 0.3f));
 	}
 }

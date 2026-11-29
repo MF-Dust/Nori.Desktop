@@ -189,32 +189,6 @@ public sealed class McpManager(HttpClient httpClient, ConfigStore configStore) :
 	}
 
 	/// <summary>
-	/// 获取所有在线 MCP 服务器暴露的全部工具清单 (带命名空间与所属服务器标识)
-	/// </summary>
-	public async Task<IReadOnlyList<object>> GetAllToolsAsync()
-	{
-		List<object> allTools = [];
-		foreach ((string serverId, McpServerStatusInfo status) in _serverStatuses)
-		{
-			if (status.Status != "connected") continue;
-
-			foreach (McpToolDefinition tool in status.Tools)
-			{
-				allTools.Add(new
-				{
-					serverId,
-					serverName = status.Name,
-					toolName = tool.Name,
-					fullName = $"mcp__{serverId}__{tool.Name}",
-					description = McpConfigValidator.CapDescription(tool.Description),
-					inputSchema = McpConfigValidator.CapSchema(tool.InputSchema),
-				});
-			}
-		}
-		return await Task.FromResult(allTools);
-	}
-
-	/// <summary>
 	/// 调用指定 MCP 服务器上的工具
 	/// </summary>
 	public async Task<McpToolResult> CallToolAsync(string serverId, string toolName, JsonObject? arguments, CancellationToken cancellationToken = default)

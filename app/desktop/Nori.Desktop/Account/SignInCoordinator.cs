@@ -28,9 +28,6 @@ public sealed class SignInCoordinator(
 	/// <summary>登录成功后要通知谁。窗口自己也会收到结果，这个是给应用其余部分的。</summary>
 	public event Action<CloudAccount>? SignedIn;
 
-	/// <summary>测试用：模拟一次登录成功，用来验证订阅方确实接上了。</summary>
-	internal void RaiseSignedInForTests(CloudAccount account) => SignedIn?.Invoke(account);
-
 	/// <summary>本机的登录态。调用方要据此决定菜单里显示「登录」还是「退出登录」。</summary>
 	public AccountSession Session => session;
 

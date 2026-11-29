@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Nori.Desktop.Settings.SettingsLocalization;
 
 namespace Nori.Desktop.Settings;
 
@@ -70,9 +71,6 @@ public sealed class AccountSettingsPage : SettingsPageBase
 		AddField(section, key, label, new("", ""),
 			multiline ? SettingsEditorKind.Multiline : SettingsEditorKind.Text,
 			read, "", (_, _) => Task.FromResult(default(JsonElement)), readOnly: true);
-
-	private static string Text(string chinese, string english) =>
-		SettingsLocalization.IsEnglish ? english : chinese;
 
 	/// <inheritdoc />
 	internal override void ApplySnapshot(JsonElement snapshot)

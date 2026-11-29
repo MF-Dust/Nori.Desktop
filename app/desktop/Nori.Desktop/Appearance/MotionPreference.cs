@@ -45,9 +45,6 @@ internal static partial class MotionPreference
 	/// <summary>由应用外观在 UI 线程写入用户偏好。</summary>
 	internal static void SetMode(MotionMode mode) => _mode = mode;
 
-	/// <summary>测试用：强制系统查询结果，传 null 恢复成问系统。</summary>
-	internal static void Override(bool? allow) => _cached = allow;
-
 	private static bool Query()
 	{
 		if (OperatingSystem.IsWindows())

@@ -44,12 +44,6 @@ public static class DiagnosticInfo
 	}
 
 	/// <summary>
-	/// 把字典拼成可复制的多行文本 (键: 值)
-	/// </summary>
-	public static string ToText(Dictionary<string, string> info) =>
-		string.Join(Environment.NewLine, info.Select(pair => $"{pair.Key}: {pair.Value}"));
-
-	/// <summary>
 	/// 取文件大小; 文件不存在返回 -1, 读取失败按 0 处理 (诊断信息不能反过来抛异常)
 	/// </summary>
 	private static long FileSizeOrDefault(string path)

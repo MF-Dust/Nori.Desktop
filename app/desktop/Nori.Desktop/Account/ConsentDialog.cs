@@ -65,9 +65,6 @@ internal sealed class ConsentDialog : Window
 		Closed += (_, _) => _answer.TrySetResult(false);
 	}
 
-	/// <summary>视觉测试用：只造出来看样子，不进入模态等待。</summary>
-	internal static ConsentDialog ForTests(ConsentRequest request) => new(request);
-
 	/// <summary>弹出并等待答复。返回 true 表示用户明确同意。</summary>
 	internal static Task<bool> AskAsync(Window owner, ConsentRequest request)
 	{

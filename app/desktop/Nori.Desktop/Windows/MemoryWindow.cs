@@ -42,7 +42,7 @@ public sealed partial class MemoryWindow : Window
 	private long _pageRequest;
 	private long _stateRevision;
 	private bool _applying;
-	private bool _closing;
+	private readonly WindowClosingGuard _closing = new();
 	private bool _prepared;
 	private bool _preparing;
 	private bool _refreshQueued;
@@ -192,16 +192,8 @@ public sealed partial class MemoryWindow : Window
 		Activate();
 	}
 
-	private async void OnClosing(object? sender, WindowClosingEventArgs args)
-	{
-		if (AllowClose) return;
-		args.Cancel = true;
-		if (_closing) return;
-		_closing = true;
-		try { if (await FlushPendingSavesAsync()) Hide(); }
-		catch (Exception ex) { ShowError(ex); }
-		finally { _closing = false; }
-	}
+	private async void OnClosing(object? sender, WindowClosingEventArgs args) =>
+		await WindowClose.CancelAndHideAsync(args, () => AllowClose, _closing, FlushPendingSavesAsync, Hide, ShowError);
 
 	protected override void OnClosed(EventArgs e)
 	{

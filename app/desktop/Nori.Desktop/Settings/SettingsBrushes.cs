@@ -11,6 +11,10 @@ namespace Nori.Desktop.Settings;
 internal static class SettingsBrushes
 {
 	private static readonly ConditionalWeakTable<Control, Styles> Themes = new();
+	private static readonly ConditionalWeakTable<Control, SettingsBrushPalette> Palettes = new();
+
+	public static IBrush Brush(Control owner, string key) =>
+		Palettes.GetValue(owner, static control => new SettingsBrushPalette(control))[key];
 
 	public static IBrush Resolve(Control owner, string key)
 	{

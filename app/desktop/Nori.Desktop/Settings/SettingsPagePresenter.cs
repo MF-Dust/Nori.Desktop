@@ -17,7 +17,6 @@ public sealed class SettingsPagePresenter : ContentControl
 	private TextBlock? _error;
 	private TextBlock? _status;
 	private NativeSettingsPagePresenter? _complex;
-	private SettingsBrushPalette? _palette;
 	private bool _attached;
 
 	/// <summary>创建页面呈现器。</summary>
@@ -186,6 +185,6 @@ public sealed class SettingsPagePresenter : ContentControl
 		}
 	}
 
-	private IBrush Brush(string key) => (_palette ??= new SettingsBrushPalette(this))[key];
+	private IBrush Brush(string key) => SettingsBrushes.Brush(this, key);
 
 }

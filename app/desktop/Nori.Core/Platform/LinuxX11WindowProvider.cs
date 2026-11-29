@@ -13,7 +13,6 @@ internal static class LinuxX11WindowProvider
 	private const nint CardinalAtom = 6;
 	private const nint StringAtom = 31;
 	private const nint WindowAtom = 33;
-	private const nint WmNameAtom = 39;
 	private static readonly Lock ErrorHandlerGate = new();
 	private static readonly XErrorHandler ErrorHandler = HandleError;
 	private static nint _activeDisplay;

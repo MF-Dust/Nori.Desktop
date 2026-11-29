@@ -185,9 +185,6 @@ public sealed class InitWindow : Window
 		finally { _view.ClearDownload(); }
 	}
 
-	internal bool AnimationRunningForTests => _view.AnimationRunning;
-	internal bool WatchdogRunningForTests => _watchdog?.IsEnabled == true;
-
 	protected override void OnClosed(EventArgs e)
 	{
 		_watchdog?.Stop();
@@ -343,9 +340,6 @@ internal sealed class InitView : Panel
 		_retry.Content = _english ? "Open main window" : "进入主界面";
 	}
 
-	/// <summary>按钮文案，供测试断言语言切换。</summary>
-	internal string RetryLabel => _retry.Content as string ?? "";
-
 	internal void ShowTimeout(string? error = null)
 	{
 		// 光环收掉：320 高的窗口放不下「光环 + 整张卡片」，而这一刻页面的任务已经
@@ -363,9 +357,6 @@ internal sealed class InitView : Panel
 		_retry.IsEnabled = !retrying;
 		if (retrying) _retryError.IsVisible = false;
 	}
-
-	/// <summary>起转。窗口可见时才应该转 —— 隐藏着空转一个定时器没有意义。</summary>
-	internal bool AnimationRunning => _halo.IsRunning;
 
 	internal void StartAnimation()
 	{

@@ -33,9 +33,6 @@ public sealed class TextChunkCoalescer
 		return TakePending(timestamp);
 	}
 
-	/// <summary>当前待发送字符数。</summary>
-	public int PendingLength => _pending.Length;
-
 	/// <summary>以真实时钟刷新尾部，必要时等待到下一个 30Hz 时间片。</summary>
 	public async Task<string?> FlushAsync(CancellationToken cancellationToken = default)
 	{

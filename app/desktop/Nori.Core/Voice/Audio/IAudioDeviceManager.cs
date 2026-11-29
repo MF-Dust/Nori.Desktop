@@ -38,10 +38,3 @@ public interface IAudioDeviceManager : IDisposable
 	event Action<AudioDeviceChangedEventArgs>? DevicesChanged;
 	void NotifySystemPowerResume();
 }
-
-/// <summary>创建选定的输入设备；由调用方打开、停止和释放设备句柄。</summary>
-public interface IAudioCaptureSource
-{
-	IAudioCaptureDevice CreateCapture(string? deviceId = null);
-	event Action<AudioDeviceChangedEventArgs>? DevicesChanged;
-}

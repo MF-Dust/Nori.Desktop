@@ -54,7 +54,7 @@ public static class MotionSelector
 		return 4;
 	}
 
-	private static string Normalize(string value)
+	internal static string Normalize(string value)
 	{
 		Span<char> buffer = stackalloc char[value.Length];
 		int length = 0;

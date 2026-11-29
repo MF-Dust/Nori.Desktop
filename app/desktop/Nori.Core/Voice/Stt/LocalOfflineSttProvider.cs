@@ -476,9 +476,6 @@ public abstract class ProcessLocalSttEngine : ILocalSttEngine
 	/// <summary>最近一次临时音频文件清理失败记录；无失败时为 null。</summary>
 	public LocalSttTempCleanupFailure? LastCleanupFailure => Volatile.Read(ref _lastCleanupFailure);
 
-	/// <summary>已配置的可执行文件路径。</summary>
-	public string ExecutablePath => _executablePath;
-
 	/// <inheritdoc />
 	public LocalSttEngineKind EngineKind { get; }
 

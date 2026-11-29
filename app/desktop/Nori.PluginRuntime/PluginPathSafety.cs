@@ -85,9 +85,25 @@ internal static class PluginPathSafety
 		if (!IsSameOrWithin(root, target)) throw new PluginException(errorCode, message);
 		EnsureNoReparsePoints(root, target, errorCode, message);
 		if (!Directory.Exists(target)) return;
+		WalkFilesWithoutReparsePoints(target, errorCode, message, null);
+	}
 
+	public static IReadOnlyList<string> EnumerateDllFilesWithoutReparsePoints(string root, string errorCode, string message)
+	{
+		string canonicalRoot = FullPath(root);
+		EnsureNoReparsePoint(canonicalRoot, errorCode, message);
+		List<string> dlls = [];
+		WalkFilesWithoutReparsePoints(canonicalRoot, errorCode, message, entry =>
+		{
+			if (string.Equals(Path.GetExtension(entry), ".dll", StringComparison.OrdinalIgnoreCase)) dlls.Add(entry);
+		});
+		return dlls;
+	}
+
+	private static void WalkFilesWithoutReparsePoints(string root, string errorCode, string message, Action<string>? onFile)
+	{
 		Stack<string> directories = new();
-		directories.Push(target);
+		directories.Push(root);
 		while (directories.Count > 0)
 		{
 			string directory = directories.Pop();
@@ -101,42 +117,9 @@ internal static class PluginPathSafety
 					throw new PluginException(errorCode, message, exception);
 				}
 				if ((attributes & FileAttributes.Directory) != 0) directories.Push(entry);
+				else onFile?.Invoke(entry);
 			}
 		}
-	}
-
-	public static IReadOnlyList<string> EnumerateDllFilesWithoutReparsePoints(string root, string errorCode, string message)
-	{
-		string canonicalRoot = FullPath(root);
-		EnsureNoReparsePoint(canonicalRoot, errorCode, message);
-
-		List<string> dlls = [];
-		Stack<string> directories = new();
-		directories.Push(canonicalRoot);
-		while (directories.Count > 0)
-		{
-			string directory = directories.Pop();
-			foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
-			{
-				EnsureNoReparsePoint(entry, errorCode, message);
-				FileAttributes attributes;
-				try { attributes = File.GetAttributes(entry); }
-				catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-				{
-					throw new PluginException(errorCode, message, exception);
-				}
-
-				if ((attributes & FileAttributes.Directory) != 0)
-				{
-					directories.Push(entry);
-				}
-				else if (string.Equals(Path.GetExtension(entry), ".dll", StringComparison.OrdinalIgnoreCase))
-				{
-					dlls.Add(entry);
-				}
-			}
-		}
-		return dlls;
 	}
 
 	private static string FullPath(string path)

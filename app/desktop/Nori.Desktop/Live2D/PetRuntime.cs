@@ -338,17 +338,6 @@ public sealed class PetRuntime
 		}
 	}
 
-	/// <summary>在不改样本窗口的情况下发布当前模型。只接受内置 ID。</summary>
-	internal void PublishRenderSubject(string? modelId)
-	{
-		string? safeId = SupportedModelIds.Normalize(modelId);
-		lock (_metricsGate)
-		{
-			_sampleModelPresent = safeId is not null;
-			_sampleModelId = safeId ?? "";
-		}
-	}
-
 	/// <summary>记录调度器因已有请求未完成而跳过的帧。计数在进程存活期间累计。</summary>
 	public void RecordDroppedFrame()
 	{
@@ -1470,13 +1459,6 @@ public sealed class PetRuntime
 		return false;
 	});
 
-	public bool PlayMotionByIndex(string group, int no) => RunSynchronized(() =>
-	{
-		MotionGroupInfo? matched = FindMotionGroup(group);
-		if (matched is null || no < 0 || no >= matched.Names.Count) return false;
-		return TryStartMotion(matched.Group, no) is not null;
-	});
-
 	public bool PlayRandomMotion() => RunSynchronized(() =>
 	{
 		IReadOnlyList<MotionGroupInfo> candidates = MotionSelector.GetInteractionCandidates(_motionGroups);
@@ -1498,9 +1480,6 @@ public sealed class PetRuntime
 	});
 
 	public void StopExpression() => RunSynchronized(_expressionStore.Stop);
-
-	public void ToggleExpression(string name) =>
-		RunSynchronized(() => _expressionStore.Toggle(name));
 
 	public bool ToggleRandomExpression() => RunSynchronized(() =>
 	{

@@ -6,6 +6,8 @@ namespace Nori.Core.Data;
 public sealed class AppStoragePaths
 {
 	public const string MarkerFileName = ".nori-storage.json";
+	public const string DatabaseFileName = "nori.db";
+	public const string ResourcesDirName = "resources";
 
 	public AppStoragePaths(string packageRoot)
 	{
@@ -18,7 +20,7 @@ public sealed class AppStoragePaths
 
 		DataRoot = Path.Combine(PackageRoot, "data");
 		DatabaseDirectory = Path.Combine(DataRoot, "core", "database");
-		DatabasePath = Path.Combine(DatabaseDirectory, AppPaths.DatabaseFileName);
+		DatabasePath = Path.Combine(DatabaseDirectory, DatabaseFileName);
 		DatabaseWalPath = DatabasePath + "-wal";
 		DatabaseShmPath = DatabasePath + "-shm";
 		SecretDirectory = Path.Combine(DataRoot, "core", "security");
@@ -27,7 +29,7 @@ public sealed class AppStoragePaths
 		FocusStatePath = Path.Combine(FocusDirectory, "state.json");
 		KnowledgeDirectory = Path.Combine(DataRoot, "knowledge", "documents");
 		KnowledgePath = Path.Combine(KnowledgeDirectory, "Memory.md");
-		ResourcesDirectory = Path.Combine(DataRoot, "resources");
+		ResourcesDirectory = Path.Combine(DataRoot, ResourcesDirName);
 		ResourcesInstalledDirectory = Path.Combine(ResourcesDirectory, "installed");
 		Live2DDirectory = Path.Combine(ResourcesInstalledDirectory, "live2d");
 		ResourcesCacheDirectory = Path.Combine(ResourcesDirectory, "cache");

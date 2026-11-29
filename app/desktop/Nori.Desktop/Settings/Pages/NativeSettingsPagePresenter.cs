@@ -14,7 +14,6 @@ public sealed partial class NativeSettingsPagePresenter : ContentControl, IDispo
 	private NativeSettingsPageBase? _page;
 	private SettingsPageViewModelBase? _viewModel;
 	private StackPanel? _root;
-	private SettingsBrushPalette? _palette;
 	private bool _building;
 	private bool _buildQueued;
 	private bool _disposed;
@@ -224,7 +223,7 @@ public sealed partial class NativeSettingsPagePresenter : ContentControl, IDispo
 
 	private Window Owner() => TopLevel.GetTopLevel(this) as Window ?? throw new InvalidOperationException("设置窗口尚未就绪");
 
-	private IBrush Brush(string key) => (_palette ??= new SettingsBrushPalette(this))[key];
+	private IBrush Brush(string key) => SettingsBrushes.Brush(this, key);
 
 
 	/// <summary>解除页面和语言资源订阅。</summary>
@@ -250,7 +249,5 @@ public sealed partial class NativeSettingsPagePresenter : ContentControl, IDispo
 		"entertainment" => SettingsLocalization.IsEnglish ? "Entertainment" : "游戏与娱乐",
 		_ => category,
 	};
-
-	private static IReadOnlyList<string> SplitCsv(string value) => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(item => item.Length > 0).ToArray();
 
 }

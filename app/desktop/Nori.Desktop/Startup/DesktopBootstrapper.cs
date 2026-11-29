@@ -161,7 +161,6 @@ internal sealed class DesktopBootstrapper
 			EnableAvaloniaPages = true,
 			EnableApplicationInterop = true,
 			EnableChatProviders = true,
-			Logger = logger,
 			OnError = exception =>
 			{
 				// 统一分类: 预期失败只记 warn, 程序缺陷 (如 TypeLoad/激活失败) 上报遥测并带安全标签。

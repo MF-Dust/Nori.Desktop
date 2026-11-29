@@ -39,7 +39,6 @@ internal sealed class QuickChatState
 
 	internal NativeChatState Chat { get; } = new();
 	internal IReadOnlyList<QuickChatBubble> Bubbles => _bubbles;
-	internal bool HistoryInitialized => _historyInitialized;
 	internal bool Configured { get; private set; }
 	internal bool SafeMode { get; private set; }
 	internal string Language { get; private set; } = "zh-CN";

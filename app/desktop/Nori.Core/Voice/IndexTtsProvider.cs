@@ -307,13 +307,6 @@ public sealed class IndexTtsProvider(HttpClient httpClient, ConfigStore config, 
 			return Voices.TryGetValue(key, out IndexTtsVoiceEntry? entry) ? entry : null;
 		}
 
-		/// <summary>按源路径查找未过期的 voice_id。</summary>
-		public string? FindBySource(string sourcePath)
-		{
-			IndexTtsVoiceEntry? entry = FindEntryBySource(sourcePath);
-			return entry is null || string.IsNullOrWhiteSpace(entry.VoiceId) ? null : entry.VoiceId;
-		}
-
 		/// <summary>判断源路径对应音色是否已过期。</summary>
 		public bool IsExpired(string sourcePath)
 		{

@@ -154,28 +154,8 @@ public sealed class GeminiTtsProvider(HttpClient httpClient, ConfigStore config)
 
     private static byte[] WrapPcm16LeAsWav(byte[] pcm, int sampleRate)
     {
-        const short channels = 1;
-        const short bitsPerSample = 16;
         if (pcm.Length == 0) throw new VoiceProviderException("gemini", VoiceFailureKind.EmptyResponse, "Gemini TTS 返回的音频为空");
         if (pcm.Length > VoiceAudioLimits.MaxBytes - 44) throw new VoiceProviderException("gemini", VoiceFailureKind.InvalidResponse, "Gemini TTS 音频超过大小限制");
-        using MemoryStream stream = new(44 + pcm.Length);
-        using (BinaryWriter writer = new(stream, Encoding.ASCII, leaveOpen: true))
-        {
-            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
-            writer.Write(36 + pcm.Length);
-            writer.Write(Encoding.ASCII.GetBytes("WAVE"));
-            writer.Write(Encoding.ASCII.GetBytes("fmt "));
-            writer.Write(16);
-            writer.Write((short)1);
-            writer.Write(channels);
-            writer.Write(sampleRate);
-            writer.Write(sampleRate * channels * bitsPerSample / 8);
-            writer.Write((short)(channels * bitsPerSample / 8));
-            writer.Write(bitsPerSample);
-            writer.Write(Encoding.ASCII.GetBytes("data"));
-            writer.Write(pcm.Length);
-            writer.Write(pcm);
-        }
-        return stream.ToArray();
+        return Audio.WaveDecoder.WrapPcm16Le(pcm, sampleRate);
     }
 }

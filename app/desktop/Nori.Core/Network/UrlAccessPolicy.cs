@@ -268,29 +268,38 @@ public static class UrlAccessPolicy
 		}
 	}
 
-	/// <summary>按 UTF-8 字节上限读取响应文本，避免错误服务耗尽内存。</summary>
-	public static async Task<string> ReadCappedTextAsync(
+	/// <summary>按字节上限读取响应体，避免错误服务耗尽内存。</summary>
+	public static async Task<byte[]> ReadCappedBytesAsync(
 		HttpContent content,
 		long cap = MaxResponseBytes,
+		Func<Exception>? onOverflow = null,
 		CancellationToken cancellationToken = default)
 	{
-		await using Stream stream = await content.ReadAsStreamAsync(cancellationToken);
+		await using Stream stream = await content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 		using MemoryStream output = new();
 		byte[] buffer = new byte[64 * 1024];
 		long total = 0;
 		while (true)
 		{
-			int read = await stream.ReadAsync(buffer, cancellationToken);
+			long limit = cap < long.MaxValue ? cap - total + 1 : buffer.Length;
+			int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, limit)), cancellationToken).ConfigureAwait(false);
 			if (read <= 0) break;
 			total += read;
 			if (total > cap)
 			{
-				throw new InvalidOperationException($"远程文件超过大小上限 ({cap / 1024 / 1024} MB)");
+				throw onOverflow?.Invoke() ?? new InvalidOperationException($"远程文件超过大小上限 ({cap / 1024 / 1024} MB)");
 			}
 			output.Write(buffer, 0, read);
 		}
-		return Encoding.UTF8.GetString(output.ToArray());
+		return output.ToArray();
 	}
+
+	/// <summary>按 UTF-8 字节上限读取响应文本，避免错误服务耗尽内存。</summary>
+	public static async Task<string> ReadCappedTextAsync(
+		HttpContent content,
+		long cap = MaxResponseBytes,
+		CancellationToken cancellationToken = default) =>
+		Encoding.UTF8.GetString(await ReadCappedBytesAsync(content, cap, null, cancellationToken).ConfigureAwait(false));
 }
 
 /// <summary>为流式响应提供严格的字节上限，不预读或缓冲整个响应。</summary>

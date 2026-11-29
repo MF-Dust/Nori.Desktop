@@ -19,7 +19,6 @@ namespace Nori.Desktop.Audio.Windows;
 [SupportedOSPlatform("windows")]
 internal static class WasapiNativeApi
 {
-	internal static readonly Guid ClsidMmDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
 	internal static readonly Guid IidAudioClient = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
 	internal static readonly Guid IidAudioRenderClient = new("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
 	internal static readonly Guid IidAudioCaptureClient = new("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
@@ -262,7 +261,4 @@ internal static class WasapiNativeApi
 
 	[DllImport("ole32.dll")]
 	internal static extern void CoTaskMemFree(IntPtr block);
-
-	/// <summary>AUDCLNT_E_DEVICE_INVALIDATED：设备被拔了或被改了配置。</summary>
-	internal const int DeviceInvalidated = unchecked((int) 0x88890004);
 }

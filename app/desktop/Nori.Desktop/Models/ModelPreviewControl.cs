@@ -407,9 +407,6 @@ public sealed class ModelPreviewControl : UserControl, IDisposable
 		return true;
 	}
 
-	/// <summary>在预览中播放指定动作。</summary>
-	public bool PlayMotion(string name) => IsReady && _runtime.PlayMotionByName(name);
-
 	/// <summary>在预览中播放指定表情。</summary>
 	public bool PlayExpression(string name) => IsReady && _runtime.PlayExpression(name);
 

@@ -31,9 +31,6 @@ public sealed class StreamingMessageTextProjector
 		_maxBufferCharacters = maxBufferCharacters;
 	}
 
-	/// <summary>当前已经投影的完整可见文本。</summary>
-	public string CurrentText => _projected;
-
 	/// <summary>是否已经收到过可见文本。</summary>
 	public bool HasProjectedText => _projected.Length > 0;
 

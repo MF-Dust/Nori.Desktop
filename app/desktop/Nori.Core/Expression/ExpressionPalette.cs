@@ -46,9 +46,6 @@ public sealed record ExpressionPalette
 	/// <summary>强度 0–1。情绪越弱越接近中性，通道据此决定饱和度或音量。</summary>
 	public required double Intensity { get; init; }
 
-	/// <summary>节奏 0–1。呼吸、脉动、环境音的快慢。</summary>
-	public required double Tempo { get; init; }
-
 	/// <summary>音景标识，供环境音通道取素材。</summary>
 	public required string Soundscape { get; init; }
 }
@@ -63,17 +60,17 @@ public static class EmotionExpression
 	/// <summary>中性时的主色。其余情绪在强度趋零时都收敛到它附近。</summary>
 	public const string NeutralPrimary = "#8FA3B0";
 
-	private static readonly Dictionary<string, (string Primary, string Accent, double Tempo, string Soundscape)> Map =
+	private static readonly Dictionary<string, (string Primary, string Accent, string Soundscape)> Map =
 		new(StringComparer.Ordinal)
 		{
-			[EmotionTypes.Neutral] = (NeutralPrimary, "#B9C7D0", 0.35, "calm"),
-			[EmotionTypes.Happy] = ("#F2B33D", "#FFD980", 0.75, "bright"),
-			[EmotionTypes.Sad] = ("#5B7FA6", "#8FAAC6", 0.20, "quiet"),
-			[EmotionTypes.Angry] = ("#C4462F", "#E2765E", 0.85, "tense"),
-			[EmotionTypes.Surprised] = ("#4FC3D9", "#A6E7F2", 0.95, "alert"),
-			[EmotionTypes.Shy] = ("#E39AB4", "#F5C8D8", 0.45, "soft"),
-			[EmotionTypes.Sleepy] = ("#6C5B8C", "#9A8CB5", 0.12, "drowsy"),
-			[EmotionTypes.Fond] = ("#E0708C", "#F2A8BC", 0.50, "warm"),
+			[EmotionTypes.Neutral] = (NeutralPrimary, "#B9C7D0", "calm"),
+			[EmotionTypes.Happy] = ("#F2B33D", "#FFD980", "bright"),
+			[EmotionTypes.Sad] = ("#5B7FA6", "#8FAAC6", "quiet"),
+			[EmotionTypes.Angry] = ("#C4462F", "#E2765E", "tense"),
+			[EmotionTypes.Surprised] = ("#4FC3D9", "#A6E7F2", "alert"),
+			[EmotionTypes.Shy] = ("#E39AB4", "#F5C8D8", "soft"),
+			[EmotionTypes.Sleepy] = ("#6C5B8C", "#9A8CB5", "drowsy"),
+			[EmotionTypes.Fond] = ("#E0708C", "#F2A8BC", "warm"),
 		};
 
 	/// <summary>
@@ -88,14 +85,13 @@ public static class EmotionExpression
 		double intensity = Math.Clamp(state?.Intensity ?? 0, 0, 1);
 		if (!Map.TryGetValue(type, out var entry)) entry = Map[EmotionTypes.Neutral];
 
-		(string neutralPrimary, string neutralAccent, double neutralTempo, _) = Map[EmotionTypes.Neutral];
+		(string neutralPrimary, string neutralAccent, _) = Map[EmotionTypes.Neutral];
 		return new ExpressionPalette
 		{
 			Emotion = type,
 			Primary = Blend(neutralPrimary, entry.Primary, intensity),
 			Accent = Blend(neutralAccent, entry.Accent, intensity),
 			Intensity = intensity,
-			Tempo = neutralTempo + ((entry.Tempo - neutralTempo) * intensity),
 			Soundscape = intensity < 0.15 ? Map[EmotionTypes.Neutral].Soundscape : entry.Soundscape,
 		};
 	}

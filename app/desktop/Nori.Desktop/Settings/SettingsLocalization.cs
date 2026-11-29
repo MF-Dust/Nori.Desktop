@@ -13,6 +13,9 @@ public static class SettingsLocalization
 	/// <summary>当前是否使用英文资源。</summary>
 	public static bool IsEnglish => Volatile.Read(ref _english) != 0;
 
+	/// <summary>按当前设置语言返回中英文文案。</summary>
+	public static string Text(string chinese, string english) => IsEnglish ? english : chinese;
+
 	/// <summary>设置当前界面语言。</summary>
 	public static void SetLanguage(string? language)
 	{

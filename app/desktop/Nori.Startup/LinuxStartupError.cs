@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Nori.Startup;
 
@@ -37,4 +38,50 @@ internal static class LinuxStartupError
 		start.ArgumentList.Add(message);
 		return start;
 	}
+
+	internal static string RuntimeRid()
+	{
+		string rid = RuntimeInformation.RuntimeIdentifier;
+		if (rid.StartsWith("win-", StringComparison.Ordinal) || rid.StartsWith("linux-", StringComparison.Ordinal) || rid.StartsWith("osx-", StringComparison.Ordinal)) return rid;
+		string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+		string architecture = RuntimeInformation.OSArchitecture switch
+		{
+			Architecture.X64 => "x64",
+			Architecture.Arm64 => "arm64",
+			_ => throw new InvalidOperationException("不支持的 CPU 架构"),
+		};
+		return $"{os}-{architecture}";
+	}
+
+	[System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "S2486", Justification = "启动错误展示失败不能覆盖原始错误。")]
+	internal static void ShowPlatformError(string title, string message)
+	{
+		if (OperatingSystem.IsWindows())
+		{
+			MessageBox(nint.Zero, message, title, 0x10);
+			return;
+		}
+		if (OperatingSystem.IsMacOS())
+		{
+			try
+			{
+				ProcessStartInfo alert = new("osascript") { UseShellExecute = false };
+				alert.ArgumentList.Add("-e");
+				alert.ArgumentList.Add("display alert (system attribute \"NORI_ALERT_TITLE\") message (system attribute \"NORI_ALERT_MESSAGE\")");
+				alert.Environment["NORI_ALERT_TITLE"] = title;
+				alert.Environment["NORI_ALERT_MESSAGE"] = message;
+				// 可执行文件和脚本均为固定字面量，动态文本只通过环境变量传值。
+				using Process? process = Process.Start(alert); // nosemgrep
+				if (process is null) throw new InvalidOperationException("无法显示启动错误");
+				process.WaitForExit(5000);
+				return;
+			}
+			catch { /* 进程已退出或无法查询时，启动器仍需输出原始错误。 */ }
+		}
+		Console.Error.WriteLine($"{title}: {message}");
+		TryShow(title, message);
+	}
+
+	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+	private static extern int MessageBox(nint hWnd, string text, string caption, uint type);
 }

@@ -73,19 +73,9 @@ public sealed class PetInteractionReactionService
 			throw new InvalidOperationException("伴侣互动缺少完整的 LLM 配置");
 		}
 
-		ILlmAdapter adapter = LlmProviderExtensions.IsCustomProvider(providerText)
-			? _customProviders.CreateAdapter(providerText.Trim()) : _adapterFactory(chatSettings.Provider, _httpClient);
-		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		timeout.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
-
-		string prompt = BuildUserPrompt(request);
-		IReadOnlyList<ChatMessageInput> messages =
-		[
-			new ChatMessageInput {Role = "user", Content = prompt},
-		];
-		string raw = await adapter.CompleteAsync(
-			baseUrl.TrimEnd('/'), apiKey, model, SystemPrompt, messages, timeout.Token).ConfigureAwait(false);
-		PetInteractionReaction reaction = PetInteractionReactionParser.Parse(raw);
+		PetInteractionReaction reaction = await CompleteReactionAsync(
+			chatSettings, _httpClient, _adapterFactory, _customProviders,
+			SystemPrompt, BuildUserPrompt(request), TimeoutSeconds, cancellationToken).ConfigureAwait(false);
 		return NormalizeAvailableChoices(reaction, request);
 	}
 
@@ -139,9 +129,34 @@ public sealed class PetInteractionReactionService
 		}
 	}
 
+	internal static async Task<PetInteractionReaction> CompleteReactionAsync(
+		AiChatSettings chat,
+		HttpClient httpClient,
+		Func<LlmProvider, HttpClient, ILlmAdapter> adapterFactory,
+		CustomChatProviderRegistry customProviders,
+		string systemPrompt,
+		string userPrompt,
+		int timeoutSeconds,
+		CancellationToken cancellationToken)
+	{
+		ILlmAdapter adapter = LlmProviderExtensions.IsCustomProvider(chat.ProviderId)
+			? customProviders.CreateAdapter(chat.ProviderId.Trim())
+			: adapterFactory(chat.Provider, httpClient);
+		using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+		timeout.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+		string raw = await adapter.CompleteAsync(
+			chat.BaseUrl.TrimEnd('/'),
+			chat.ApiKey,
+			chat.Model,
+			systemPrompt,
+			[new ChatMessageInput { Role = "user", Content = userPrompt }],
+			timeout.Token).ConfigureAwait(false);
+		return PetInteractionReactionParser.Parse(raw);
+	}
+
 	private static double RoundCoordinate(double value) => Math.Round(value, 3, MidpointRounding.AwayFromZero);
 
-	private static string? Limit(string? value, int maxLength)
+	internal static string? Limit(string? value, int maxLength)
 	{
 		if (string.IsNullOrWhiteSpace(value)) return null;
 		string trimmed = value.Trim();

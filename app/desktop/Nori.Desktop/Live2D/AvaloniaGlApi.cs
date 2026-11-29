@@ -63,7 +63,6 @@ public sealed class AvaloniaGlApi(GlInterface gl) : OpenGLApi, IMeshShaderProfil
 	public delegate void Func4([MarshalAs(UnmanagedType.U1)] bool a, [MarshalAs(UnmanagedType.U1)] bool b,
 		[MarshalAs(UnmanagedType.U1)] bool c, [MarshalAs(UnmanagedType.U1)] bool d);
 	public delegate void Func5(int a);
-	public delegate void Func6(int a, int b, int c, int d, int e);
 	public unsafe delegate void Func7(int a, bool* b);
 	public unsafe delegate void Func8(int a, int* b);
 	public unsafe delegate void GlGetFloatvFunc(int parameter, float* values);

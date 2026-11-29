@@ -81,7 +81,7 @@ public sealed class VoiceService : IDisposable
 	/// <summary>读取全局音量 (0.0 ~ 1.0)。</summary>
 	public double GetVolume()
 	{
-		string raw = _config.GetStringOr("audio_volume", "1");
+		string raw = _config.GetStringOr(ConfigStore.KeyAudioVolume, "1");
 		if (!double.TryParse(raw, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double value))
 		{
 			return 1.0;
@@ -93,7 +93,7 @@ public sealed class VoiceService : IDisposable
 	public void SetVolume(double volume)
 	{
 		double clamped = Math.Clamp(volume, 0, 1);
-		_config.Set("audio_volume", new ConfigValue.Text(clamped.ToString("0.0######", System.Globalization.CultureInfo.InvariantCulture)));
+		_config.Set(ConfigStore.KeyAudioVolume, new ConfigValue.Text(clamped.ToString("0.0######", System.Globalization.CultureInfo.InvariantCulture)));
 		VolumeChanged?.Invoke(clamped);
 	}
 

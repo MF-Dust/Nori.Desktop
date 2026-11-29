@@ -55,13 +55,8 @@ public sealed class BeatSyncBehavior : IBehaviorPlugin
 	public float VelocityY { get; set; }
 	public float VelocityZ { get; set; }
 
-	public void SetStyle(string style) => _style = style;
-	public string GetStyle() => _style;
-
 	private BeatStyleConfig GetStyleConfig() =>
 		DefaultStyles.TryGetValue(_style, out var config) ? config : DefaultStyles["punchy-v"];
-
-	private static float Lerp(float from, float to, float t) => from + (to - from) * t;
 	private static float EaseOutCubic(float t) => 1.0f - MathF.Pow(1.0f - t, 3);
 
 	private (float Y, float Z) GetTopPose(string side)
@@ -98,8 +93,8 @@ public sealed class BeatSyncBehavior : IBehaviorPlugin
 			}
 			float progress = Math.Clamp((float)((now - segment.Start) / Math.Max(segment.Duration, 0.001)), 0.0f, 1.0f);
 			float eased = EaseOutCubic(progress);
-			currentY = Lerp(segment.FromY, segment.ToY, eased);
-			currentZ = Lerp(segment.FromZ, segment.ToZ, eased);
+			currentY = float.Lerp(segment.FromY, segment.ToY, eased);
+			currentZ = float.Lerp(segment.FromZ, segment.ToZ, eased);
 			if (progress >= 1.0f)
 			{
 				_segments.RemoveAt(0);

@@ -49,8 +49,7 @@ public static class PetActionResolver
 		return names.FirstOrDefault(name => Normalize(name).Contains(input, StringComparison.Ordinal));
 	}
 
-	private static string Normalize(string value) =>
-		new string(value.Trim().ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+	private static string Normalize(string value) => MotionSelector.Normalize(value);
 
 	private static string StripPrefix(string value)
 	{

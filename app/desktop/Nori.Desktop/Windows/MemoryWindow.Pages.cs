@@ -16,8 +16,6 @@ public sealed partial class MemoryWindow
 	private TextBox _debugQuery = null!;
 	private UniformGrid? _overviewStats;
 
-	internal string CurrentSection => _section;
-	internal Control PageContent => _pages[_section];
 	private void BuildPages()
 	{
 		var overview = Stack();

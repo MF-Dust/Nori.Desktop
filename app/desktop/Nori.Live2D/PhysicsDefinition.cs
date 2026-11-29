@@ -7,7 +7,6 @@ namespace Nori.Live2D;
 public sealed class PhysicsDefinition
 {
 	internal PhysicsRig[] Rigs { get; }
-	public int RigCount => Rigs.Length;
 	public float FramesPerSecond { get; }
 	public Vector2 Gravity { get; }
 	public Vector2 Wind { get; }

@@ -35,7 +35,6 @@ internal static class PluginErrorCodes
 	public const string AssetDenied = "plugin.asset_denied";
 	public const string StorageFailed = "plugin.storage_failed";
 	public const string BridgeDenied = "plugin.bridge_denied";
-	public const string BridgeFailed = "plugin.bridge_failed";
 	public const string SafeModeDisabled = "plugin.safe_mode_disabled";
 	public const string StartupRecoveryDisabled = "plugin.startup_recovery_disabled";
 	public const string InvalidPluginId = "plugin.invalid_id";

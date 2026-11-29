@@ -75,20 +75,10 @@ public sealed class ReplyReactionService(
 
 		try
 		{
-			ILlmAdapter adapter = LlmProviderExtensions.IsCustomProvider(chat.ProviderId)
-				? _customProviders.CreateAdapter(chat.ProviderId.Trim()) : _adapterFactory(chat.Provider, _httpClient);
-			using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-			timeout.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
-
-			string raw = await adapter.CompleteAsync(
-				chat.BaseUrl.TrimEnd('/'),
-				chat.ApiKey,
-				chat.Model,
-				SystemPrompt,
-				[new ChatMessageInput { Role = "user", Content = BuildUserPrompt(request) }],
-				timeout.Token).ConfigureAwait(false);
-
-			return Clamp(PetInteractionReactionParser.Parse(raw), request);
+			PetInteractionReaction parsed = await PetInteractionReactionService.CompleteReactionAsync(
+				chat, _httpClient, _adapterFactory, _customProviders,
+				SystemPrompt, BuildUserPrompt(request), TimeoutSeconds, cancellationToken).ConfigureAwait(false);
+			return Clamp(parsed, request);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{

@@ -54,12 +54,7 @@ public interface IAudioPlayback : IDisposable
 	event Action<double>? VolumeSampled;
 
 	/// <summary>阻塞式播放一段带 MIME 的音频</summary>
-	Task PlayAsync(EncodedAudio audio, CancellationToken cancellationToken) =>
-		PlayAsync(audio.Bytes, audio.Mime, cancellationToken);
-
-	/// <summary>旧字节播放兼容入口；新实现应覆盖带 MIME 的重载。</summary>
-	Task PlayAsync(byte[] data, string? mime, CancellationToken cancellationToken) =>
-		throw new NotSupportedException("音频播放后端未实现带 MIME 的播放接口");
+	Task PlayAsync(EncodedAudio audio, CancellationToken cancellationToken);
 
 	/// <summary>停止当前播放并清空队列</summary>
 	void Stop();

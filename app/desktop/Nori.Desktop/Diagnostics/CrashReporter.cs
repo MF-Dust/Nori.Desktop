@@ -315,12 +315,6 @@ public static class CrashReporter
 		return true;
 	}
 
-	/// <summary>测试隔离: 清空每进程一次的 GPU 上报记录。</summary>
-	internal static void ResetGpuFailureReports()
-	{
-		lock (GpuFailureGate) ReportedGpuFailures.Clear();
-	}
-
 	/// <summary>
 	/// 构建完整诊断块: 版本 / 系统 / 时间 + 异常类型与堆栈 (迷你版 ClassIsland GetDiagnosticInfo)
 	/// </summary>
@@ -412,11 +406,11 @@ public static class CrashReporter
 		{
 			try
 			{
-				string launcher = ResolveTrustedLauncher();
+				string launcher = AppStoragePathResolver.ResolveTrustedLauncher();
 				ProcessStartInfo startInfo = new(launcher)
 				{
 					UseShellExecute = false,
-					WorkingDirectory = ResolveTrustedPackageRoot(),
+					WorkingDirectory = AppStoragePathResolver.ResolveTrustedPackageRoot(),
 				};
 				startInfo.ArgumentList.Add("--launcher-wait-pid");
 				startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
@@ -564,72 +558,6 @@ public static class CrashReporter
 		catch (Exception) { /* 崩溃刷新失败不能阻断退出。 */ }
 	}
 
-	private static string ResolveTrustedPackageRoot()
-	{
-		string? value = Environment.GetEnvironmentVariable("NORI_PACKAGE_ROOT");
-		string? deploymentValue = Environment.GetEnvironmentVariable("NORI_DEPLOYMENT_ROOT");
-		string? launcherValue = Environment.GetEnvironmentVariable("NORI_LAUNCHER_PATH");
-		string? executableValue = Environment.GetEnvironmentVariable("NORI_EXECUTABLE_PATH");
-		if (string.IsNullOrWhiteSpace(value) || string.IsNullOrWhiteSpace(deploymentValue) || string.IsNullOrWhiteSpace(launcherValue) || string.IsNullOrWhiteSpace(executableValue))
-			throw new InvalidOperationException("缺少受信任的发布启动环境");
-		string root = Path.GetFullPath(value);
-		string deployment = Path.GetFullPath(deploymentValue);
-		string launcher = Path.GetFullPath(launcherValue);
-		string executable = Path.GetFullPath(executableValue);
-		string baseDirectory = Path.GetFullPath(AppContext.BaseDirectory);
-		string process = Path.GetFullPath(Environment.ProcessPath ?? "");
-		EnsureCanonical(root, directory: true);
-		EnsureCanonical(deployment, directory: true);
-		EnsureCanonical(launcher, directory: false);
-		EnsureCanonical(executable, directory: false);
-		EnsureCanonical(baseDirectory, directory: true);
-		EnsureCanonical(process, directory: false);
-		if (!IsContained(deployment, root) || !string.Equals(Path.GetDirectoryName(deployment)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), PathComparison)
-			|| !IsContained(baseDirectory, deployment) || !IsContained(process, deployment) || !string.Equals(executable, process, PathComparison))
-			throw new InvalidOperationException("当前宿主不属于受信任的发布槽");
-		string expectedLauncher = OperatingSystem.IsMacOS()
-			? Path.Combine(root, "Nori.app", "Contents", "MacOS", "Nori")
-			: Path.Combine(root, OperatingSystem.IsWindows() ? "Nori.exe" : "Nori");
-		if (!string.Equals(launcher, Path.GetFullPath(expectedLauncher), PathComparison))
-			throw new InvalidOperationException("受信任的 launcher 路径不匹配");
-		return root;
-	}
-
-	private static void EnsureCanonical(string path, bool directory)
-	{
-		if (string.IsNullOrWhiteSpace(path) || (directory ? !Directory.Exists(path) : !File.Exists(path)))
-			throw new InvalidOperationException("受信任的启动路径不存在");
-		string? current = path;
-		while (current is not null && !string.IsNullOrEmpty(Path.GetPathRoot(current)))
-		{
-			if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-				throw new InvalidOperationException("受信任的启动路径包含 reparse point");
-			string? parent = Path.GetDirectoryName(current);
-			if (parent is null || string.Equals(parent, current, PathComparison)) break;
-			current = parent;
-		}
-	}
-
-	private static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-	private static string ResolveTrustedLauncher()
-	{
-		string root = ResolveTrustedPackageRoot();
-		string launcher = OperatingSystem.IsMacOS()
-			? Path.Combine(root, "Nori.app", "Contents", "MacOS", "Nori")
-			: Path.Combine(root, OperatingSystem.IsWindows() ? "Nori.exe" : "Nori");
-		if (!IsContained(launcher, root) || !File.Exists(launcher) || (File.GetAttributes(launcher) & FileAttributes.ReparsePoint) != 0)
-			throw new InvalidOperationException("受信任的发布启动器不存在");
-		return launcher;
-	}
-
-	private static bool IsContained(string path, string root)
-	{
-		StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-		string fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-		string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-		return fullPath.Equals(fullRoot, comparison) || fullPath.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison);
-	}
 
 	private static void ShutdownSafely(int code)
 	{
@@ -652,12 +580,12 @@ public static class CrashReporter
 		{
 			if (_logger is null)
 			{
-				string root = ResolveTrustedPackageRoot();
+				string root = AppStoragePathResolver.ResolveTrustedPackageRoot();
 				string dataDirectory = Path.Combine(root, "data");
 				string markerPath = Path.Combine(dataDirectory, AppStoragePaths.MarkerFileName);
 				if (!File.Exists(markerPath) || (File.GetAttributes(markerPath) & FileAttributes.ReparsePoint) != 0) return;
 				string logDirectory = Path.Combine(dataDirectory, "diagnostics", "logs");
-				if (!IsContained(logDirectory, root)) return;
+				if (!AppStoragePaths.IsContained(logDirectory, root)) return;
 				AppStoragePaths.EnsureNoReparsePoints(logDirectory, root);
 				FileLogger.WriteEmergencyAsync(logDirectory, SensitiveDataRedactor.Redact(message)).Wait(TimeSpan.FromSeconds(1));
 				return;

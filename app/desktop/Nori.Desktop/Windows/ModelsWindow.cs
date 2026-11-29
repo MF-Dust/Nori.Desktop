@@ -52,7 +52,7 @@ public sealed partial class ModelsWindow : Window
 	private bool _applying;
 	private bool _buildingAdjust;
 	private bool _refreshQueued;
-	private bool _closing;
+	private readonly WindowClosingGuard _closing = new();
 	private bool _prepared;
 	private bool _preparing;
 	private bool _importing;
@@ -95,8 +95,6 @@ public sealed partial class ModelsWindow : Window
 	/// <summary>仅在宿主完成退出保存后允许真正关闭。</summary>
 	public bool AllowClose { get; set; }
 	internal string? CurrentModelId => _adjustFor;
-	internal Control PageContent => (Control)_presenter.Content!;
-	internal ModelRegionOverlay RegionOverlay => _overlay;
 	private string SelectedModel => S(P(_snapshot, "models"), "selected");
 	private bool AiAvailable => B(P(_snapshot, "ai"), "configured") && !B(P(_snapshot, "app"), "safeMode");
 
@@ -177,16 +175,8 @@ public sealed partial class ModelsWindow : Window
 		if (!IsVisible) Show();
 		Activate();
 	}
-	private async void OnClosing(object? sender, WindowClosingEventArgs args)
-	{
-		if (AllowClose) return;
-		args.Cancel = true;
-		if (_closing) return;
-		_closing = true;
-		try { if (await FlushPendingSavesAsync()) Hide(); }
-		catch (Exception ex) { ShowError(ex); }
-		finally { _closing = false; }
-	}
+	private async void OnClosing(object? sender, WindowClosingEventArgs args) =>
+		await WindowClose.CancelAndHideAsync(args, () => AllowClose, _closing, FlushPendingSavesAsync, Hide, ShowError);
 	protected override void OnClosed(EventArgs e)
 	{
 		_lifetime.Cancel(); _service.StateChanged -= OnStateChanged; DisposePreview(); _service.Dispose();

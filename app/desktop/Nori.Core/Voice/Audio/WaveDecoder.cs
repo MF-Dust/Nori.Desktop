@@ -170,30 +170,50 @@ public static class WaveDecoder
 	public static byte[] Encode(PcmAudio audio)
 	{
 		ArgumentNullException.ThrowIfNull(audio);
-		int dataBytes = audio.Samples.Length * 2;
+		int dataBytes = checked(audio.Samples.Length * 2);
 		byte[] output = new byte[44 + dataBytes];
 		Span<byte> span = output;
+		WritePcm16Header(span, audio.SampleRate, audio.Channels, dataBytes);
+		ContinuousAudioProcessor.ConvertToInt16Bytes(audio.Samples, span[44..]);
+		return output;
+	}
 
+	internal static byte[] EncodeMono(ReadOnlySpan<float> monoSamples, int sampleRate)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
+		int dataBytes = checked(monoSamples.Length * 2);
+		byte[] output = new byte[44 + dataBytes];
+		Span<byte> span = output;
+		WritePcm16Header(span, sampleRate, channels: 1, dataBytes);
+		ContinuousAudioProcessor.ConvertToInt16Bytes(monoSamples, span[44..]);
+		return output;
+	}
+
+	internal static byte[] WrapPcm16Le(ReadOnlySpan<byte> pcm16Le, int sampleRate, int channels = 1)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(channels);
+		byte[] output = new byte[44 + pcm16Le.Length];
+		Span<byte> span = output;
+		WritePcm16Header(span, sampleRate, channels, pcm16Le.Length);
+		pcm16Le.CopyTo(span[44..]);
+		return output;
+	}
+
+	private static void WritePcm16Header(Span<byte> span, int sampleRate, int channels, int dataBytes)
+	{
 		"RIFF"u8.CopyTo(span);
 		BinaryPrimitives.WriteUInt32LittleEndian(span[4..], (uint) (36 + dataBytes));
 		"WAVE"u8.CopyTo(span[8..]);
 		"fmt "u8.CopyTo(span[12..]);
 		BinaryPrimitives.WriteUInt32LittleEndian(span[16..], 16);
 		BinaryPrimitives.WriteUInt16LittleEndian(span[20..], FormatPcm);
-		BinaryPrimitives.WriteUInt16LittleEndian(span[22..], (ushort) audio.Channels);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[24..], (uint) audio.SampleRate);
-		BinaryPrimitives.WriteUInt32LittleEndian(span[28..], (uint) (audio.SampleRate * audio.Channels * 2));
-		BinaryPrimitives.WriteUInt16LittleEndian(span[32..], (ushort) (audio.Channels * 2));
+		BinaryPrimitives.WriteUInt16LittleEndian(span[22..], (ushort) channels);
+		BinaryPrimitives.WriteUInt32LittleEndian(span[24..], (uint) sampleRate);
+		BinaryPrimitives.WriteUInt32LittleEndian(span[28..], (uint) (sampleRate * channels * 2));
+		BinaryPrimitives.WriteUInt16LittleEndian(span[32..], (ushort) (channels * 2));
 		BinaryPrimitives.WriteUInt16LittleEndian(span[34..], 16);
 		"data"u8.CopyTo(span[36..]);
 		BinaryPrimitives.WriteUInt32LittleEndian(span[40..], (uint) dataBytes);
-
-		for (int index = 0; index < audio.Samples.Length; index++)
-		{
-			// 先夹再转：浮点侧做过增益之后可能越界，不夹会绕回成爆音。
-			float sample = Math.Clamp(audio.Samples[index], -1f, 1f);
-			BinaryPrimitives.WriteInt16LittleEndian(span[(44 + index * 2)..], (short) Math.Round(sample * 32767f));
-		}
-		return output;
 	}
 }

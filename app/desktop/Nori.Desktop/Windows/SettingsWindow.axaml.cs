@@ -15,7 +15,7 @@ public partial class SettingsWindow : Window
 {
 	private readonly SettingsService _settingsService = null!;
 	private readonly SettingsViewModel _viewModel = null!;
-	private bool _closeInProgress;
+	private readonly WindowClosingGuard _closeInProgress = new();
 	private bool _prepared;
 	private CancellationTokenSource? _pageTransitionCts;
 
@@ -105,19 +105,8 @@ public partial class SettingsWindow : Window
 		if (sender is Button {Tag: string page}) Navigate(page);
 	}
 
-	private async void OnClosing(object? sender, WindowClosingEventArgs args)
-	{
-		if (AllowClose) return;
-		args.Cancel = true;
-		if (_closeInProgress) return;
-		_closeInProgress = true;
-		try
-		{
-			bool saved = await FlushPendingSavesAsync().ConfigureAwait(true);
-			if (saved && !AllowClose) Hide();
-		}
-		finally { _closeInProgress = false; }
-	}
+	private async void OnClosing(object? sender, WindowClosingEventArgs args) =>
+		await WindowClose.CancelAndHideAsync(args, () => AllowClose, _closeInProgress, () => FlushPendingSavesAsync(), Hide);
 
 	protected override void OnClosed(EventArgs e)
 	{

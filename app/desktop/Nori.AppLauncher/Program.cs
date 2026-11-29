@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
+using Nori.Startup;
 
 namespace Nori.AppLauncher;
 
@@ -17,7 +17,7 @@ internal static class Program
 			WaitPid(args, out int? waitPid, out long? waitStartTicks, out List<string> forwarded);
 			if (waitPid is not null) WaitForProcess(waitPid.Value, waitStartTicks);
 			string packageRoot = ResolvePackageRoot();
-			DeploymentSelection selection = DeploymentSelector.Select(packageRoot, RuntimeRid());
+			DeploymentSelection selection = DeploymentSelector.Select(packageRoot, LinuxStartupError.RuntimeRid());
 			EnsureExecutable(selection.Entrypoint);
 			ProcessStartInfo startInfo = new(selection.Entrypoint)
 			{
@@ -39,7 +39,7 @@ internal static class Program
 		}
 		catch (Exception exception)
 		{
-			ShowPlatformError("Nori 启动失败", exception.Message);
+			LinuxStartupError.ShowPlatformError("Nori 启动失败", exception.Message);
 			return 1;
 		}
 	}
@@ -56,20 +56,6 @@ internal static class Program
 			return (bundle.Parent ?? throw new InvalidOperationException("无法确定 macOS 分发目录")).FullName;
 		}
 		return directory;
-	}
-
-	private static string RuntimeRid()
-	{
-		string rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
-		if (rid.StartsWith("win-", StringComparison.Ordinal) || rid.StartsWith("linux-", StringComparison.Ordinal) || rid.StartsWith("osx-", StringComparison.Ordinal)) return rid;
-		string os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
-		string architecture = RuntimeInformation.OSArchitecture switch
-		{
-			Architecture.X64 => "x64",
-			Architecture.Arm64 => "arm64",
-			_ => throw new InvalidOperationException("不支持的 CPU 架构"),
-		};
-		return $"{os}-{architecture}";
 	}
 
 	[System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "S127", Justification = "命令行解析消费选项值时必须推进同一个索引。")]
@@ -126,34 +112,4 @@ internal static class Program
 		UnixFileMode execute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
 		if ((mode & execute) != execute) File.SetUnixFileMode(path, mode | execute);
 	}
-
-	private static void ShowPlatformError(string title, string message)
-	{
-		if (OperatingSystem.IsWindows())
-		{
-			MessageBox(nint.Zero, message, title, 0x10);
-			return;
-		}
-		if (OperatingSystem.IsMacOS())
-		{
-			try
-			{
-				ProcessStartInfo alert = new("osascript") { UseShellExecute = false };
-				alert.ArgumentList.Add("-e");
-				alert.ArgumentList.Add("display alert (system attribute \"NORI_ALERT_TITLE\") message (system attribute \"NORI_ALERT_MESSAGE\")");
-				alert.Environment["NORI_ALERT_TITLE"] = title;
-				alert.Environment["NORI_ALERT_MESSAGE"] = message;
-				// 可执行文件和脚本均为固定字面量，动态文本只通过环境变量传值。
-				using Process process = Process.Start(alert)!; // nosemgrep
-				process.WaitForExit(5000);
-				return;
-			}
-			catch { /* 进程已退出或无法查询时，启动器仍需输出原始错误。 */ }
-		}
-		Console.Error.WriteLine($"{title}: {message}");
-		Nori.Startup.LinuxStartupError.TryShow(title, message);
-	}
-
-	[DllImport("user32.dll", CharSet = CharSet.Unicode)]
-	private static extern int MessageBox(nint hWnd, string text, string caption, uint type);
 }

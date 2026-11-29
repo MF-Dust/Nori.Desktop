@@ -90,7 +90,12 @@ public sealed class RealtimeVoiceSessionTests
 	[Fact]
 	public void Whisper整段接口不是流式()
 	{
-		Assert.False(WhisperUtteranceTranscriber.SupportsStreaming);
+		using TempDatabase database = new("nori-whisper-capabilities");
+		using NoriDatabase opened = NoriDatabase.Open(database.Path);
+		using HttpClient http = new();
+		WhisperSttProvider provider = new(http, new ConfigStore(opened));
+		Assert.False(provider.Capabilities.SupportsRealtimePcm);
+		Assert.False(provider.Capabilities.SupportsIncrementalDelta);
 	}
 
 	[Fact]
@@ -1067,9 +1072,9 @@ public sealed class RealtimeVoiceSessionTests
 		public event Action<bool>? PlayingChanged;
 		public event Action<double>? VolumeSampled;
 
-		public Task PlayAsync(byte[] data, string? mime, CancellationToken cancellationToken)
+		public Task PlayAsync(EncodedAudio audio, CancellationToken cancellationToken)
 		{
-			Played.Add(new EncodedAudio(data, mime ?? "audio/wav"));
+			Played.Add(audio);
 			PlayingChanged?.Invoke(true);
 			VolumeSampled?.Invoke(0.4);
 			PlayingChanged?.Invoke(false);

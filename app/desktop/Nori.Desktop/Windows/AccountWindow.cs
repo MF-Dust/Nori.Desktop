@@ -158,12 +158,6 @@ public sealed class AccountWindow : Window
 		_ => "登录失败，请稍后重试",
 	};
 
-	/// <summary>视觉测试用：设置表单状态后截图。</summary>
-	internal SignInForm FormForTests => _form;
-
-	/// <summary>视觉测试用：状态设置完成后触发一次重绘。</summary>
-	internal void RefreshForTests() => _view.Refresh();
-
 	/// <summary>视觉测试用：切到已连接档位，不关闭窗口。</summary>
 	internal void ConnectForTests() => _view.ConnectForTests();
 

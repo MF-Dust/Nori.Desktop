@@ -1,4 +1,5 @@
 using System.Text.Json;
+using static Nori.Desktop.Settings.SettingsLocalization;
 using Nori.Core.Chat;
 using System.Globalization;
 using Avalonia.Threading;
@@ -434,8 +435,6 @@ public sealed class AiSettingsPage : SettingsPageBase
 		field.Text = localized;
 		field.IsVisible = localized.Length > 0;
 	}
-
-	private static string Text(string chinese, string english) => SettingsLocalization.IsEnglish ? english : chinese;
 
 	private async Task TestChatAsync()
 	{

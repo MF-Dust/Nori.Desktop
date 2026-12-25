@@ -509,6 +509,14 @@ public class VoiceServiceTests : IDisposable
 				throw new InvalidOperationException("模拟停止播放失败");
 		}
 
+		// 默认 RecoverPlayback 会再次调用 Stop；若它与抢占取消并发，可能先消耗“首次 Stop 抛错”，
+		// 让本测试无法稳定验证取消回调本身的异常传播。
+		public void RecoverPlayback()
+		{
+			IsPlaying = false;
+			PlayingChanged?.Invoke(false);
+		}
+
 		public void Dispose() { }
 	}
 

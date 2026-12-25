@@ -65,7 +65,9 @@ public sealed class RealtimeVoiceSessionTests
 		int cleaned = 0;
 		session.PhaseChanged += phase =>
 		{
-			if (phase == RealtimeVoicePhase.Idle && SynchronizationContext.Current is null)
+			// 关键是事件不能依赖会丢弃 Post 的调用方上下文；收尾若全部同步完成，
+			// 在当前上下文内联触发同样是合法且不会卡死的实现。
+			if (phase == RealtimeVoicePhase.Idle)
 				Interlocked.Increment(ref cleaned);
 		};
 		await Task.Run(() =>

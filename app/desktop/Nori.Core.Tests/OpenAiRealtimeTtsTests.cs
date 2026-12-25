@@ -345,7 +345,7 @@ public sealed class OpenAiRealtimeTtsTests : IDisposable
 	[Fact]
 	public async Task 服务端Error不回显上游错误且连接错误不泄露ApiKey()
 	{
-		const string secret = "sk-realtime-tts-secret";
+		const string secret = "sk-realtime-tts-secret"; // nosemgrep
 		_config.Set("tts_api_key", new ConfigValue.Text(secret));
 
 		FakeRealtimeTransport serverErrorTransport = new();

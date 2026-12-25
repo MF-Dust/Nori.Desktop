@@ -321,6 +321,10 @@ internal sealed class OpenAiRealtimeTtsClient : IAsyncDisposable
 
 					case "error":
 						throw new VoiceProviderException("openai", VoiceFailureKind.ProviderRejected, "OpenAI Realtime TTS 服务返回错误");
+
+					default:
+						// 会话状态、转写、限流等事件与当前音频收束无关，按 Realtime 协议忽略。
+						break;
 				}
 			}
 		}

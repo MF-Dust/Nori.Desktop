@@ -51,7 +51,7 @@ public class VoiceProviderTests : IDisposable
 	[Fact]
 	public async Task OpenAI旧Speech接口错误不回显ApiKey()
 	{
-		const string secret = "sk-legacy-tts-secret";
+		const string secret = "sk-legacy-tts-secret"; // nosemgrep
 		_config.Set("tts_base_url", new ConfigValue.Text("https://api.openai.com/v1"));
 		_config.Set("tts_model", new ConfigValue.Text("tts-1"));
 		_config.Set("tts_api_key", new ConfigValue.Text(secret));

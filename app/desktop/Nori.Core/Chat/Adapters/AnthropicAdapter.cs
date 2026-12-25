@@ -19,9 +19,8 @@ public sealed class AnthropicAdapter(HttpClient httpClient) : IModelCatalogAdapt
 		string apiKey,
 		CancellationToken cancellationToken = default)
 	{
-		string endpoint = FormatEndpoint(baseUrl, "models");
-
-		using HttpRequestMessage request = new(HttpMethod.Get, ChatEndpoint.CreateHttpUri(endpoint));
+		Uri endpoint = ChatEndpoint.ModelCatalogUri(baseUrl, "/messages");
+		using HttpRequestMessage request = new(HttpMethod.Get, endpoint);
 		request.Headers.Add("x-api-key", apiKey);
 		request.Headers.Add("anthropic-version", AnthropicVersion);
 		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
@@ -81,23 +80,4 @@ public sealed class AnthropicAdapter(HttpClient httpClient) : IModelCatalogAdapt
 			return [.. models];
 		}
 	}
-
-	private static string FormatEndpoint(string baseUrl, string path)
-	{
-		baseUrl = baseUrl.Trim().TrimEnd('/');
-		if (baseUrl.Length == 0) throw new ChatException("Base URL 不能为空");
-
-		if (path == "models")
-		{
-			if (baseUrl.EndsWith("/messages", StringComparison.OrdinalIgnoreCase))
-			{
-				baseUrl = baseUrl[..^"/messages".Length].TrimEnd('/');
-			}
-			if (baseUrl.EndsWith("/models", StringComparison.OrdinalIgnoreCase)) return baseUrl;
-			return $"{baseUrl}/models";
-		}
-
-		return $"{baseUrl}/{path}";
-	}
-
 }

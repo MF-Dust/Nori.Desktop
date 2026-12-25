@@ -29,6 +29,20 @@ public static class ChatEndpoint
 		return true;
 	}
 
+	/// <summary>兼容根地址、完整对话端点和已经带有 /models 的目录地址。</summary>
+	internal static Uri ModelCatalogUri(string baseUrl, params ReadOnlySpan<string> endpointSuffixes)
+	{
+		string root = baseUrl.Trim().TrimEnd('/');
+		if (root.Length == 0) throw new ChatException("Base URL 不能为空");
+		foreach (string suffix in endpointSuffixes)
+		{
+			if (!root.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+			root = root[..^suffix.Length].TrimEnd('/');
+			break;
+		}
+		return CreateHttpUri(root.EndsWith("/models", StringComparison.OrdinalIgnoreCase) ? root : $"{root}/models");
+	}
+
 	private static string Describe(string? endpoint)
 	{
 		if (string.IsNullOrWhiteSpace(endpoint)) return "地址为空";

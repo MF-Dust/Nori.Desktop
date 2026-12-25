@@ -18,9 +18,8 @@ public sealed class OpenAiChatAdapter(HttpClient httpClient) : IModelCatalogAdap
 		string apiKey,
 		CancellationToken cancellationToken = default)
 	{
-		string endpoint = FormatEndpoint(baseUrl, "models");
-
-		using HttpRequestMessage request = new(HttpMethod.Get, ChatEndpoint.CreateHttpUri(endpoint));
+		Uri endpoint = ChatEndpoint.ModelCatalogUri(baseUrl, "/chat/completions", "/responses");
+		using HttpRequestMessage request = new(HttpMethod.Get, endpoint);
 		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
 		HttpResponseMessage response;
@@ -73,27 +72,4 @@ public sealed class OpenAiChatAdapter(HttpClient httpClient) : IModelCatalogAdap
 			return [.. models];
 		}
 	}
-
-	private static string FormatEndpoint(string baseUrl, string path)
-	{
-		baseUrl = baseUrl.Trim().TrimEnd('/');
-		if (baseUrl.Length == 0) throw new ChatException("Base URL 不能为空");
-
-		if (path == "models")
-		{
-			if (baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
-			{
-				baseUrl = baseUrl[..^"/chat/completions".Length].TrimEnd('/');
-			}
-			else if (baseUrl.EndsWith("/responses", StringComparison.OrdinalIgnoreCase))
-			{
-				baseUrl = baseUrl[..^"/responses".Length].TrimEnd('/');
-			}
-			if (baseUrl.EndsWith("/models", StringComparison.OrdinalIgnoreCase)) return baseUrl;
-			return $"{baseUrl}/models";
-		}
-
-		return $"{baseUrl}/{path}";
-	}
-
 }

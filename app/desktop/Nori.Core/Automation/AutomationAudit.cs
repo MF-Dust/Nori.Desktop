@@ -211,14 +211,14 @@ public sealed class AutomationAuditRepository
 
 	private static string ToStorage(DateTimeOffset value) => value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
 
-	private static string ToStorage(AutomationAuditTaskKind value) => value switch
+	internal static string ToStorage(AutomationAuditTaskKind value) => value switch
 	{
 		AutomationAuditTaskKind.Browser => "browser",
 		AutomationAuditTaskKind.Desktop => "desktop",
 		_ => "desktop",
 	};
 
-	private static string ToStorage(AutomationAuditEventCategory value) => value switch
+	internal static string ToStorage(AutomationAuditEventCategory value) => value switch
 	{
 		AutomationAuditEventCategory.Task => "task",
 		AutomationAuditEventCategory.Navigate => "navigate",
@@ -232,7 +232,7 @@ public sealed class AutomationAuditRepository
 		_ => "task",
 	};
 
-	private static string ToStorage(AutomationAuditOutcome value) => value switch
+	internal static string ToStorage(AutomationAuditOutcome value) => value switch
 	{
 		AutomationAuditOutcome.Queued => "queued",
 		AutomationAuditOutcome.Running => "running",

@@ -426,10 +426,10 @@ public sealed class McpSettingsViewModel : SettingsPageViewModelBase
 	private IReadOnlyList<McpToolGroup> BuildGroups(IReadOnlyList<McpToolItem> tools)
 	{
 		List<McpToolGroup> groups = [];
+		var builtins = tools.Where(tool => tool.ServerId is null).ToLookup(tool => BuiltinGroup(tool.Name));
 		foreach (string key in BuiltinOrder)
 		{
-			McpToolItem[] matched = tools.Where(tool => tool.ServerId is null && BuiltinGroup(tool.Name) == key).ToArray();
-			if (matched.Length > 0) groups.Add(new McpToolGroup(key, "mcp.group." + key, matched));
+			if (builtins.Contains(key)) groups.Add(new McpToolGroup(key, "mcp.group." + key, builtins[key].ToArray()));
 		}
 		foreach (IGrouping<string, McpToolItem> server in tools.Where(tool => tool.ServerId is {Length: > 0}).GroupBy(tool => tool.ServerId!, StringComparer.Ordinal))
 		{
@@ -523,19 +523,8 @@ public sealed class McpSettingsViewModel : SettingsPageViewModelBase
 			SettingsJson.NullableString(item, "command"),
 			SettingsJson.NullableString(item, "url"),
 			SettingsJson.Int(item, "argumentCount"),
-			ReadStrings(item, "environmentNames"),
-			ReadStrings(item, "headerNames"))).ToArray();
+			SettingsJson.Strings(item, "environmentNames"),
+			SettingsJson.Strings(item, "headerNames"))).ToArray();
 		return new McpImportPreviewItem(token, servers);
-	}
-
-	private static IReadOnlyList<string> ReadStrings(JsonElement value, string name) =>
-		SettingsJson.Array(value, name).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString() ?? "").Where(item => item.Length > 0).ToArray();
-
-	private static bool TryValidateHttpUrl(string? value, out string normalized)
-	{
-		normalized = value?.Trim() ?? "";
-		return Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri)
-			&& uri.Scheme is "http" or "https"
-			&& uri.Host.Length > 0;
 	}
 }

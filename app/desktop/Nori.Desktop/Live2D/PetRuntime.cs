@@ -378,10 +378,13 @@ public sealed class PetRuntime
 		while (values.Count > MetricsWindowSize) values.Dequeue();
 	}
 
-	private static double Percentile(IEnumerable<double> values, double percentile)
+	private static double Percentile(Queue<double> values, double percentile)
 	{
-		double[] ordered = values.OrderBy(value => value).ToArray();
-		if (ordered.Length == 0) return 0;
+		if (values.Count == 0) return 0;
+		Span<double> ordered = stackalloc double[values.Count];
+		int position = 0;
+		foreach (double value in values) ordered[position++] = value;
+		ordered.Sort();
 		int index = Math.Clamp((int)Math.Ceiling(ordered.Length * percentile) - 1, 0, ordered.Length - 1);
 		return Math.Round(ordered[index], 2);
 	}

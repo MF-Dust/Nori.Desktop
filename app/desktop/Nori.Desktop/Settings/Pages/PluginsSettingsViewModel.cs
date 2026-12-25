@@ -84,9 +84,19 @@ public sealed class PluginsSettingsViewModel : SettingsPageViewModelBase
 	}
 
 	/// <summary>当前筛选结果。</summary>
-	public IReadOnlyList<PluginItem> FilteredPlugins => Plugins.Where(plugin =>
-		(!ActiveOnly || plugin.State == "active") &&
-		(new[] {plugin.Id, plugin.Name, plugin.Description, plugin.Author}.Any(value => value.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase)))).ToArray();
+	public IReadOnlyList<PluginItem> FilteredPlugins
+	{
+		get
+		{
+			string query = SearchText.Trim();
+			if (!ActiveOnly && query.Length == 0) return Plugins;
+			return Plugins.Where(plugin => (!ActiveOnly || plugin.State == "active") &&
+				(query.Length == 0 || plugin.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+				|| plugin.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+				|| plugin.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+				|| plugin.Author.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
+		}
+	}
 
 	/// <summary>宿主工具快照中的插件动作，权限和启用状态以宿主为准。</summary>
 	public IReadOnlyList<McpToolItem> Actions
@@ -96,8 +106,11 @@ public sealed class PluginsSettingsViewModel : SettingsPageViewModelBase
 	}
 
 	/// <summary>读取指定插件的工具动作。</summary>
-	public IReadOnlyList<McpToolItem> GetActions(PluginItem plugin) => Actions
-		.Where(action => action.Name.StartsWith($"plugin__{plugin.Id.Replace('.', '_')}__", StringComparison.Ordinal)).ToArray();
+	public IReadOnlyList<McpToolItem> GetActions(PluginItem plugin)
+	{
+		string prefix = $"plugin__{plugin.Id.Replace('.', '_')}__";
+		return Actions.Where(action => action.Name.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+	}
 
 	/// <summary>当前是否为安全模式。</summary>
 	public bool SafeMode
@@ -278,8 +291,8 @@ public sealed class PluginsSettingsViewModel : SettingsPageViewModelBase
 		SettingsJson.NullableString(value, "license"),
 		SettingsJson.String(value, "state", "installed"),
 		SettingsJson.Bool(value, "enabled"),
-		ReadStrings(value, "capabilities"),
-		ReadStrings(value, "optionalCapabilities"),
+		SettingsJson.Strings(value, "capabilities"),
+		SettingsJson.Strings(value, "optionalCapabilities"),
 		SettingsJson.Array(value, "capabilityStatuses").Select(item => new PluginCapabilityItem(
 			SettingsJson.String(item, "id"),
 			SettingsJson.Bool(item, "declared"),
@@ -289,12 +302,4 @@ public sealed class PluginsSettingsViewModel : SettingsPageViewModelBase
 		SettingsJson.NullableString(value, "errorMessage"),
 		SettingsJson.Bool(value, "requiresRestart"),
 		SettingsJson.NullableString(value, "iconUrl"));
-
-	private static IReadOnlyList<string> ReadStrings(JsonElement value, string name)
-	{
-		JsonElement array = SettingsJson.Property(value, name);
-		return array.ValueKind == JsonValueKind.Array
-			? array.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString() ?? "").Where(item => item.Length > 0).ToArray()
-			: [];
-	}
 }

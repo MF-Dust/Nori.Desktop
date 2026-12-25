@@ -17,6 +17,15 @@ public abstract class SettingsPageViewModelBase : INotifyPropertyChanged
 		Service = service;
 	}
 
+	/// <summary>校验技能与 MCP 导入地址。</summary>
+	private protected static bool TryValidateHttpUrl(string? value, out string normalized)
+	{
+		normalized = value?.Trim() ?? "";
+		return Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri)
+			&& uri.Scheme is "http" or "https"
+			&& uri.Host.Length > 0;
+	}
+
 	/// <summary>当前设置窗口的宿主服务。</summary>
 	protected SettingsService Service { get; }
 

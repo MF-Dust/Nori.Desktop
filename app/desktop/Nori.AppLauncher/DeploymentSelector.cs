@@ -40,7 +40,9 @@ public static class DeploymentSelector
 					|| manifest.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture) != match.Groups["revision"].Value
 					|| !manifest.Rid.Equals(expectedRid, StringComparison.Ordinal)) continue;
 				string entrypoint = ResolveEntrypoint(directory, manifest.Entrypoint);
-				candidates.Add(new DeploymentSelection(directory, entrypoint, manifest));
+				DeploymentSelection selection = new(directory, entrypoint, manifest);
+				if (string.Equals(info.Name, currentName, StringComparison.Ordinal)) return selection;
+				candidates.Add(selection);
 			}
 			catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException or ArgumentException)
 			{
@@ -49,8 +51,7 @@ public static class DeploymentSelector
 		}
 		if (candidates.Count == 0) throw new InvalidOperationException($"没有找到匹配 {expectedRid} 的可用 Nori 部署槽");
 		return candidates
-			.OrderByDescending(item => string.Equals(Path.GetFileName(item.DeploymentRoot), currentName, StringComparison.Ordinal))
-			.ThenByDescending(item => ParseVersion(item.Manifest.NumericVersion), VersionComparer.Instance)
+			.OrderByDescending(item => Version.Parse(item.Manifest.NumericVersion))
 			.ThenByDescending(item => item.Manifest.Revision)
 			.ThenBy(item => Path.GetFileName(item.DeploymentRoot), StringComparer.Ordinal)
 			.First();
@@ -130,11 +131,4 @@ public static class DeploymentSelector
 	}
 	private static string RequiredString(JsonElement root, string name) => root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()) ? value.GetString()! : throw new InvalidOperationException($"manifest 缺少 {name}");
 	private static int RequiredInt(JsonElement root, string name) => root.TryGetProperty(name, out JsonElement value) && value.TryGetInt32(out int result) ? result : throw new InvalidOperationException($"manifest 缺少 {name}");
-	private static Version ParseVersion(string value) => Version.Parse(value);
-
-	private sealed class VersionComparer : IComparer<Version>
-	{
-		public static VersionComparer Instance { get; } = new();
-		public int Compare(Version? x, Version? y) => (x ?? new Version()).CompareTo(y ?? new Version());
-	}
 }

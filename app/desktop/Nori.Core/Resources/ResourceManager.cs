@@ -431,13 +431,14 @@ public sealed class ResourceManager
 		ResourcePathSafety.EnsureNoReparsePoints(canonicalSource, canonicalSource, "模型目录包含符号链接或 reparse point");
 		Directory.CreateDirectory(canonicalTarget);
 		ResourcePathSafety.EnsureNoReparsePointsAlongPath(canonicalTarget, "模型 staging 路径包含符号链接或 reparse point");
-		CopyDirectoryContents(canonicalSource, canonicalSource, canonicalTarget, cancellationToken);
+		CopyDirectoryContents(canonicalSource, canonicalSource, canonicalTarget, new byte[64 * 1024], cancellationToken);
 	}
 
 	private static void CopyDirectoryContents(
 		string sourceRoot,
 		string sourceDir,
 		string targetRoot,
+		byte[] buffer,
 		CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
@@ -458,22 +459,21 @@ public sealed class ResourceManager
 			if (entry is DirectoryInfo)
 			{
 				Directory.CreateDirectory(destination);
-				CopyDirectoryContents(sourceRoot, entry.FullName, targetRoot, cancellationToken);
+				CopyDirectoryContents(sourceRoot, entry.FullName, targetRoot, buffer, cancellationToken);
 			}
 			else if (entry is FileInfo)
 			{
-				CopyFile(entry.FullName, destination, cancellationToken);
+				CopyFile(entry.FullName, destination, buffer, cancellationToken);
 			}
 		}
 	}
 
-	private static void CopyFile(string source, string destination, CancellationToken cancellationToken)
+	private static void CopyFile(string source, string destination, byte[] buffer, CancellationToken cancellationToken)
 	{
 		string parent = Path.GetDirectoryName(destination) ?? throw new ResourceException($"模型文件没有父目录: {destination}");
 		Directory.CreateDirectory(parent);
 		using FileStream input = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.SequentialScan);
 		using FileStream output = new(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.SequentialScan);
-		byte[] buffer = new byte[64 * 1024];
 		while (true)
 		{
 			cancellationToken.ThrowIfCancellationRequested();

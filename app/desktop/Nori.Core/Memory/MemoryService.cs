@@ -320,10 +320,10 @@ public sealed class MemoryService : IAsyncDisposable
 		long[] injectedIds = personal.Select(item => item.Id).ToArray();
 		if (markAccess) _store.MarkAccessed(injectedIds);
 		List<MemoryAtom> atoms = [.. _store.GetActiveAtomsByParents(injectedIds, 3)];
-		IReadOnlyList<RetrievedKnowledge> knowledge = TakeKnowledgeBudget(Knowledge?.Search(userText, 4) ?? [], 2200);
-		IReadOnlyList<MemoryEcho> echoes = (Knowledge?.SearchEchoes(userText, 2) ?? [])
-			.Select(echo => echo with {Content = echo.Content.Length > 320 ? echo.Content[..320] : echo.Content})
-			.Take(2)
+		var recall = Knowledge?.SearchContext(userText);
+		IReadOnlyList<RetrievedKnowledge> knowledge = TakeKnowledgeBudget(recall?.Knowledge ?? [], 2200);
+		IReadOnlyList<MemoryEcho> echoes = (recall?.Echoes ?? [])
+			.Select(echo => echo.Content.Length > 320 ? echo with {Content = echo.Content[..320]} : echo)
 			.ToList();
 
 		RecallDebugTrace? debug = settings.DebugRetrieval || includeDebug

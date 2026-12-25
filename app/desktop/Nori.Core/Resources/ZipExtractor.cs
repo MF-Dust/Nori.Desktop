@@ -159,6 +159,7 @@ public static class ZipExtractor
 				? StringComparer.OrdinalIgnoreCase
 				: StringComparer.Ordinal);
 
+			byte[] buffer = new byte[64 * 1024];
 			foreach ((ZipArchiveEntry entry, string sanitized, bool isDirectory) in entries)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
@@ -190,7 +191,7 @@ public static class ZipExtractor
 				ResourcePathSafety.EnsureNoReparsePoints(canonicalTarget, parent, $"ZIP 父目录包含符号链接或 reparse point: {entry.FullName}");
 				Directory.CreateDirectory(parent);
 				ResourcePathSafety.EnsureNoReparsePoints(canonicalTarget, parent, $"ZIP 父目录包含符号链接或 reparse point: {entry.FullName}");
-				ExtractFile(entry, outPath, cancellationToken, effectiveLimits);
+				ExtractFile(entry, outPath, buffer, cancellationToken, effectiveLimits);
 			}
 		}
 	}
@@ -210,6 +211,7 @@ public static class ZipExtractor
 	private static void ExtractFile(
 		ZipArchiveEntry entry,
 		string outPath,
+		byte[] buffer,
 		CancellationToken cancellationToken,
 		ZipExtractionLimits limits)
 	{
@@ -217,7 +219,6 @@ public static class ZipExtractor
 		{
 			using Stream input = entry.Open();
 			using FileStream output = new(outPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.SequentialScan);
-			byte[] buffer = new byte[64 * 1024];
 			long copied = 0;
 			while (true)
 			{

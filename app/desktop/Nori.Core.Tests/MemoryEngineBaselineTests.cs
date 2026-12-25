@@ -60,6 +60,26 @@ public sealed class MemoryEngineBaselineTests : IDisposable
 	}
 
 	[Fact]
+	public async Task 混合检索保留同分向量顺序与同一父记忆的多次命中()
+	{
+		MemoryStore store = new(_database);
+		MemoryItem first = store.AddAggregate("fact", "第一条", embedding: "[1,0]");
+		MemoryItem second = store.AddAggregate("fact", "第二条", embedding: "[1,0]");
+		MemoryAtom a = store.AddAtom(first.Id, MemoryKind.Factual, "sharedterm one");
+		MemoryAtom b = store.AddAtom(first.Id, MemoryKind.Factual, "sharedterm two");
+		await using MemoryService service = new(store, new StubEmbedding(), _config, startBackgroundWorker: false);
+
+		MemoryContext context = await service.BuildContextAsync("sharedterm", [], includeDebug: true);
+
+		RecallDebugTrace trace = Assert.IsType<RecallDebugTrace>(context.Debug);
+		Assert.Empty(trace.KeywordHits);
+		Assert.Equal([new RetrievalHit(second.Id, 1, 1), new RetrievalHit(first.Id, 1, 2)], trace.VectorHits);
+		Assert.Equal([a.Id, b.Id], trace.AtomHits.Select(hit => hit.MemoryId).Order());
+		Assert.Equal([first.Id, second.Id], trace.RrfHits.Select(hit => hit.MemoryId));
+		Assert.Equal(1.0 / (service.Settings.RrfK + 1) + 2.0 / (service.Settings.RrfK + 2), trace.RrfHits[0].Score, 12);
+	}
+
+	[Fact]
 	public async Task Embedding失败时关键词仍可召回()
 	{
 		MemoryStore store = new(_database);

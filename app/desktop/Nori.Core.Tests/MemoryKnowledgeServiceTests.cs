@@ -53,6 +53,21 @@ public sealed class MemoryKnowledgeServiceTests : IAsyncLifetime
 		Assert.Equal(3, unchanged.Processed);
 	}
 
+	[Fact]
+	public async Task 聊天复用知识候选时保留残响范围()
+	{
+		string[] sections = Enumerable.Range(1, 10)
+			.Select(index => $"## 段落{index}\n[{(index is 2 or 9 ? "NORI_ECHO" : "NORI_KNOWS")}]\n共同关键词 {index}")
+			.ToArray();
+		await File.WriteAllTextAsync(_knowledgePath, string.Join("\n\n", sections));
+		await _knowledge.ReindexAsync();
+
+		var context = _knowledge.SearchContext("共同关键词");
+		Assert.Equal(_knowledge.Search("共同关键词"), context.Knowledge);
+		Assert.Equal(_knowledge.SearchEchoes("共同关键词"), context.Echoes);
+		Assert.Contains("段落2", Assert.Single(context.Echoes).Content, StringComparison.Ordinal);
+	}
+
 	public Task InitializeAsync() => Task.CompletedTask;
 
 	public async Task DisposeAsync()

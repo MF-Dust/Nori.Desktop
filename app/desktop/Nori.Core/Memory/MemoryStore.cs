@@ -575,44 +575,61 @@ public sealed class MemoryStore
 	});
 
 	/// <summary>返回关键词检索的排序命中。</summary>
-	public IReadOnlyList<RetrievalHit> SearchKeyword(string keyword, int limit = 20)
-	{
-		if (string.IsNullOrWhiteSpace(keyword)) return [];
-		return _database.Locked(connection =>
-		{
-			if (!_ftsAvailable) return SearchLikeHits(connection, keyword, limit);
-			List<RetrievalHit> hits = SearchFts(connection, "memories_fts", keyword, limit);
-			return hits.Count > 0 ? hits : SearchLikeHits(connection, keyword, limit);
-		});
-	}
+	public IReadOnlyList<RetrievalHit> SearchKeyword(string keyword, int limit = 20) =>
+		SearchKeywordHits(keyword, limit, atoms: false).Hits;
 
 	/// <summary>返回 Atom 的关键词检索命中。</summary>
-	public IReadOnlyList<RetrievalHit> SearchAtomKeyword(string keyword, int limit = 10)
+	public IReadOnlyList<RetrievalHit> SearchAtomKeyword(string keyword, int limit = 10) =>
+		SearchAtomHits(keyword, limit).Hits;
+
+	/// <summary>同一次查询保留 Atom 排名及对应的父记忆排名，多个 Atom 可以命中同一父项。</summary>
+	internal (List<RetrievalHit> Hits, List<RetrievalHit> ParentHits) SearchAtomHits(string keyword, int limit) =>
+		SearchKeywordHits(keyword, limit, atoms: true);
+
+	private (List<RetrievalHit> Hits, List<RetrievalHit> ParentHits) SearchKeywordHits(string keyword, int limit, bool atoms)
 	{
-		if (string.IsNullOrWhiteSpace(keyword)) return [];
+		if (string.IsNullOrWhiteSpace(keyword) || limit <= 0) return ([], []);
 		return _database.Locked(connection =>
 		{
-			if (!_ftsAvailable)
+			using SqliteCommand command = connection.CreateCommand();
+			AddParameter(command, "$limit", limit);
+			if (_ftsAvailable)
 			{
-				using SqliteCommand command = connection.CreateCommand();
-				command.CommandText = """
-					SELECT id FROM memory_atoms
+				command.CommandText = atoms
+					? """
+						WITH hits AS (
+							SELECT CAST(memory_id AS INTEGER) AS id, bm25(memory_atoms_fts) AS score
+							FROM memory_atoms_fts WHERE memory_atoms_fts MATCH $query ORDER BY score LIMIT $limit
+						)
+						SELECT hits.id, a.parent_memory_id FROM hits JOIN memory_atoms a ON a.id = hits.id
+						ORDER BY hits.score
+						"""
+					: "SELECT CAST(memory_id AS INTEGER) FROM memories_fts WHERE memories_fts MATCH $query ORDER BY bm25(memories_fts) LIMIT $limit";
+				AddParameter(command, "$query", $"\"{keyword.Replace("\"", "\"\"", StringComparison.Ordinal)}\"");
+				try
+				{
+					var result = ReadHits(command, atoms);
+					if (result.Hits.Count > 0) return result;
+				}
+				catch (SqliteException)
+				{
+					// 全文索引不可用时仍可通过原表检索。
+				}
+			}
+
+			command.CommandText = atoms
+				? """
+					SELECT id, parent_memory_id FROM memory_atoms
 					WHERE status IN ('active', 'dormant') AND content LIKE $pattern
 					ORDER BY importance DESC, id DESC LIMIT $limit
+					"""
+				: """
+					SELECT id FROM memories
+					WHERE status IN ('active', 'dormant') AND (content LIKE $pattern OR canonical_summary LIKE $pattern OR persona_summary LIKE $pattern OR tags LIKE $pattern)
+					ORDER BY importance DESC, id DESC LIMIT $limit
 					""";
-				AddParameter(command, "$pattern", $"%{keyword}%");
-				AddParameter(command, "$limit", Math.Max(0, limit));
-				using SqliteDataReader reader = command.ExecuteReader();
-				return ReadHits(reader);
-			}
-			List<RetrievalHit> hits = SearchFts(connection, "memory_atoms_fts", keyword, limit);
-			if (hits.Count > 0) return hits;
-			using SqliteCommand fallback = connection.CreateCommand();
-			fallback.CommandText = "SELECT id FROM memory_atoms WHERE status IN ('active', 'dormant') AND content LIKE $pattern ORDER BY importance DESC, id DESC LIMIT $limit";
-			AddParameter(fallback, "$pattern", $"%{keyword}%");
-			AddParameter(fallback, "$limit", Math.Max(0, limit));
-			using SqliteDataReader fallbackReader = fallback.ExecuteReader();
-			return ReadHits(fallbackReader);
+			AddParameter(command, "$pattern", $"%{keyword}%");
+			return ReadHits(command, atoms);
 		});
 	}
 
@@ -622,36 +639,49 @@ public sealed class MemoryStore
 		int limit = 10,
 		double minSimilarity = 0.25)
 	{
+		IReadOnlyList<RetrievalHit> ranked = SearchSemanticHits(queryVector, limit, minSimilarity);
+		Dictionary<long, MemoryItem> items = GetMany(ranked);
+		List<MemorySearchResult> results = new(ranked.Count);
+		foreach (RetrievalHit hit in ranked)
+		{
+			if (items.TryGetValue(hit.MemoryId, out MemoryItem? item))
+				results.Add(new MemorySearchResult {Item = item, Similarity = hit.Score, Score = hit.Score});
+		}
+		return results;
+	}
+
+	/// <summary>混合检索只需要向量排名，完整记忆在融合后统一读取。</summary>
+	internal IReadOnlyList<RetrievalHit> SearchSemanticHits(float[] queryVector, int limit, double minSimilarity)
+	{
 		int take = Math.Max(0, limit);
 		if (take == 0 || queryVector.Length == 0) return [];
 		float[] queryBuffer = ArrayPool<float>.Shared.Rent(queryVector.Length);
 		float[] vectorBuffer = ArrayPool<float>.Shared.Rent(queryVector.Length);
 		queryVector.AsSpan().CopyTo(queryBuffer);
 		List<(long Id, byte[] Blob)> legacyMigrations = [];
-		PriorityQueue<SemanticScore, (double Score, long Id)> heap = new();
+		PriorityQueue<long, (double Score, long Id)> heap = new();
 		try
 		{
 			_database.Locked(connection =>
 			{
 				using SqliteCommand command = connection.CreateCommand();
-				command.CommandText = "SELECT id, updated_at, embedding_blob, embedding FROM memories WHERE status IN ('active', 'dormant') AND (embedding_blob IS NOT NULL OR (embedding IS NOT NULL AND embedding <> '')) ORDER BY importance DESC, id DESC LIMIT $limit";
+				command.CommandText = "SELECT id, embedding_blob, embedding FROM memories WHERE status IN ('active', 'dormant') AND (embedding_blob IS NOT NULL OR (embedding IS NOT NULL AND embedding <> '')) ORDER BY importance DESC, id DESC LIMIT $limit";
 				AddParameter(command, "$limit", _semanticCandidateLimit);
 				using SqliteDataReader reader = command.ExecuteReader();
 				while (reader.Read())
 				{
 					long id = reader.GetInt64(0);
-					string? legacy = reader.IsDBNull(3) ? null : reader.GetString(3);
+					string? legacy = reader.IsDBNull(2) ? null : reader.GetString(2);
 					int vectorLength = 0;
 					bool decoded = !string.IsNullOrWhiteSpace(legacy)
 						? EmbeddingVectorCodec.TryDecodeJson(legacy, vectorBuffer, out vectorLength)
-						: !reader.IsDBNull(2) && EmbeddingVectorCodec.TryDecode(reader.GetFieldValue<byte[]>(2), vectorBuffer, out vectorLength);
+						: !reader.IsDBNull(1) && EmbeddingVectorCodec.TryDecode(reader.GetFieldValue<byte[]>(1), vectorBuffer, out vectorLength);
 					if (!decoded || vectorLength != queryVector.Length) continue;
 					double similarity = CosineSimilarity(queryBuffer.AsSpan(0, queryVector.Length), vectorBuffer.AsSpan(0, vectorLength));
 					if (!double.IsFinite(similarity) || similarity < minSimilarity) continue;
 					if (legacy is not null) legacyMigrations.Add((id, EmbeddingVectorCodec.Encode(vectorBuffer.AsSpan(0, vectorLength))));
-					SemanticScore candidate = new(id, similarity);
-					heap.Enqueue(candidate, (similarity, id));
-					if (heap.Count > take) heap.Dequeue();
+					if (heap.Count < take) heap.Enqueue(id, (similarity, id));
+					else heap.EnqueueDequeue(id, (similarity, id));
 				}
 			});
 		}
@@ -662,15 +692,11 @@ public sealed class MemoryStore
 		}
 
 		if (legacyMigrations.Count > 0) MigrateLegacyEmbeddings(legacyMigrations);
-		List<SemanticScore> ranked = heap.UnorderedItems.Select(item => item.Element)
-			.OrderByDescending(item => item.Score)
-			.ThenByDescending(item => item.Id)
-			.ToList();
-		Dictionary<long, MemoryItem> items = GetMany(ranked.Select(item => item.Id).ToArray());
-		return ranked
-			.Where(item => items.ContainsKey(item.Id))
-			.Select(item => new MemorySearchResult {Item = items[item.Id], Similarity = item.Score, Score = item.Score})
-			.ToList();
+		// 最小堆从末位反填，按相似度、ID 降序排列。
+		RetrievalHit[] ranked = new RetrievalHit[heap.Count];
+		while (heap.TryDequeue(out long id, out var priority))
+			ranked[heap.Count] = new RetrievalHit(id, priority.Score, heap.Count + 1);
+		return ranked;
 	}
 
 	/// <summary>读取单个 Atom。</summary>
@@ -704,33 +730,6 @@ public sealed class MemoryStore
 		while (reader.Read()) result.Add(ReadAtom(reader));
 		return (IReadOnlyList<MemoryAtom>)result;
 	});
-
-	/// <summary>按 Atom ID 批量读取; 每条 SQL 最多绑定 500 个 ID。</summary>
-	internal Dictionary<long, MemoryAtom> GetAtomsByIds(IReadOnlyList<long> ids)
-	{
-		long[] uniqueIds = ids.Distinct().ToArray();
-		if (uniqueIds.Length == 0) return [];
-
-		return _database.Locked(connection =>
-		{
-			Dictionary<long, MemoryAtom> result = [];
-			foreach (long[] batch in uniqueIds.Chunk(MaxBatchIds))
-			{
-				string parameters = string.Join(", ", batch.Select((_, index) => $"$id{index}"));
-				using SqliteCommand command = connection.CreateCommand();
-				command.CommandText = $"{AtomSelect} WHERE id IN ({parameters})"; // nosemgrep
-				for (int index = 0; index < batch.Length; index++)
-					AddParameter(command, $"$id{index}", batch[index]);
-				using SqliteDataReader reader = command.ExecuteReader();
-				while (reader.Read())
-				{
-					MemoryAtom atom = ReadAtom(reader);
-					result[atom.Id] = atom;
-				}
-			}
-			return result;
-		});
-	}
 
 	/// <summary>按父记忆批量读取 active Atom, 每个父项只取排序最高的指定数量。</summary>
 	internal IReadOnlyList<MemoryAtom> GetActiveAtomsByParents(IReadOnlyList<long> parentMemoryIds, int perParentLimit)
@@ -1471,20 +1470,19 @@ public sealed class MemoryStore
 		});
 	}
 
-	internal Dictionary<long, MemoryItem> GetMany(IReadOnlyList<long> ids)
+	internal Dictionary<long, MemoryItem> GetMany(IReadOnlyList<RetrievalHit> hits)
 	{
-		long[] uniqueIds = ids.Distinct().ToArray();
-		if (uniqueIds.Length == 0) return [];
+		if (hits.Count == 0) return [];
 		return _database.Locked(connection =>
 		{
-			Dictionary<long, MemoryItem> result = [];
-			foreach (long[] batch in uniqueIds.Chunk(MaxBatchIds))
+			Dictionary<long, MemoryItem> result = new(hits.Count);
+			foreach (RetrievalHit[] batch in hits.Chunk(MaxBatchIds))
 			{
 				string parameters = string.Join(", ", batch.Select((_, index) => $"$id{index}"));
 				using SqliteCommand command = connection.CreateCommand();
 				command.CommandText = $"{BaseSelect} WHERE id IN ({parameters})"; // nosemgrep
 				for (int index = 0; index < batch.Length; index++)
-					AddParameter(command, $"$id{index}", batch[index]);
+					AddParameter(command, $"$id{index}", batch[index].MemoryId);
 				using SqliteDataReader reader = command.ExecuteReader();
 				while (reader.Read())
 				{
@@ -1511,8 +1509,6 @@ public sealed class MemoryStore
 		return float.IsFinite(similarity) ? similarity : 0;
 	}
 
-	private readonly record struct SemanticScore(long Id, double Score);
-
 	private static void ValidateScore(double value, string name)
 	{
 		if (!double.IsFinite(value) || value is < 0 or > 1) throw new ArgumentOutOfRangeException(name, "分数必须在 0 到 1 之间");
@@ -1520,49 +1516,18 @@ public sealed class MemoryStore
 
 	private static void AddParameter(SqliteCommand command, string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
 
-	private static List<RetrievalHit> ReadHits(SqliteDataReader reader)
+	private static (List<RetrievalHit> Hits, List<RetrievalHit> ParentHits) ReadHits(SqliteCommand command, bool atoms)
 	{
-		List<RetrievalHit> result = [];
-		int rank = 0;
-		while (reader.Read()) result.Add(new RetrievalHit(reader.GetInt64(0), 1.0 / (++rank), rank));
-		return result;
-	}
-
-	private static List<RetrievalHit> SearchFts(SqliteConnection connection, string table, string keyword, int limit)
-	{
-		using SqliteCommand command = connection.CreateCommand();
-		// FTS 表只允许内部固定表名，查询文本使用参数。
-		command.CommandText = table switch // nosemgrep
-		{
-			"memories_fts" => "SELECT CAST(memory_id AS INTEGER) FROM memories_fts WHERE memories_fts MATCH $query ORDER BY bm25(memories_fts) LIMIT $limit",
-			"memory_atoms_fts" => "SELECT CAST(memory_id AS INTEGER) FROM memory_atoms_fts WHERE memory_atoms_fts MATCH $query ORDER BY bm25(memory_atoms_fts) LIMIT $limit",
-			_ => throw new ArgumentOutOfRangeException(nameof(table)),
-		};
-		AddParameter(command, "$query", $"\"{keyword.Replace("\"", "\"\"", StringComparison.Ordinal)}\"");
-		AddParameter(command, "$limit", Math.Max(0, limit));
-		try
-		{
-			using SqliteDataReader reader = command.ExecuteReader();
-			return ReadHits(reader);
-		}
-		catch (SqliteException)
-		{
-			return [];
-		}
-	}
-
-	private static List<RetrievalHit> SearchLikeHits(SqliteConnection connection, string keyword, int limit)
-	{
-		using SqliteCommand command = connection.CreateCommand();
-		command.CommandText = """
-			SELECT id FROM memories
-			WHERE status IN ('active', 'dormant') AND (content LIKE $pattern OR canonical_summary LIKE $pattern OR persona_summary LIKE $pattern OR tags LIKE $pattern)
-			ORDER BY importance DESC, id DESC LIMIT $limit
-			""";
-		AddParameter(command, "$pattern", $"%{keyword}%");
-		AddParameter(command, "$limit", Math.Max(0, limit));
 		using SqliteDataReader reader = command.ExecuteReader();
-		return ReadHits(reader);
+		List<RetrievalHit> hits = [];
+		List<RetrievalHit> parents = [];
+		while (reader.Read())
+		{
+			int rank = hits.Count + 1;
+			hits.Add(new RetrievalHit(reader.GetInt64(0), 1.0 / rank, rank));
+			if (atoms) parents.Add(new RetrievalHit(reader.GetInt64(1), 1.0 / rank, rank));
+		}
+		return (hits, parents);
 	}
 
 	private void InitializeFts()

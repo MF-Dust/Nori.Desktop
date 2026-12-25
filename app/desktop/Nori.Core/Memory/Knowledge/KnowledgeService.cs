@@ -141,14 +141,19 @@ public sealed class KnowledgeService : IAsyncDisposable
 	}
 
 	/// <summary>按当前问题检索知识，并应用 Lore awareness gate。</summary>
-	public IReadOnlyList<RetrievedKnowledge> Search(string query, int limit = 4)
+	public IReadOnlyList<RetrievedKnowledge> Search(string query, int limit = 4) =>
+		SelectKnowledge(SearchRows(query, Math.Max(limit * 4, 12)), IsLoreQuery(query), limit);
+
+	/// <summary>聊天上下文共用一次检索，残响仍只从前 8 条候选中选取。</summary>
+	internal (IReadOnlyList<RetrievedKnowledge> Knowledge, IReadOnlyList<MemoryEcho> Echoes) SearchContext(string query)
 	{
-		bool lore = IsLoreQuery(query);
-		HashSet<KnowledgeAwareness> allowed = lore
-			? Enum.GetValues<KnowledgeAwareness>().ToHashSet()
-			: [KnowledgeAwareness.NoriKnows, KnowledgeAwareness.Recovered];
-		IReadOnlyList<KnowledgeRow> rows = SearchRows(query, Math.Max(limit * 4, 12));
-		return rows.Where(row => row.Awareness != KnowledgeAwareness.UserSharedMemory && allowed.Contains(row.Awareness))
+		IReadOnlyList<KnowledgeRow> rows = SearchRows(query, 16);
+		return (SelectKnowledge(rows, IsLoreQuery(query), 4), SelectEchoes(rows.Take(8), 2));
+	}
+
+	private static IReadOnlyList<RetrievedKnowledge> SelectKnowledge(IEnumerable<KnowledgeRow> rows, bool lore, int limit) =>
+		rows.Where(row => row.Awareness != KnowledgeAwareness.UserSharedMemory
+				&& (lore || row.Awareness is KnowledgeAwareness.NoriKnows or KnowledgeAwareness.Recovered))
 			.Select((row, index) => new RetrievedKnowledge
 			{
 				Id = row.Id,
@@ -160,10 +165,12 @@ public sealed class KnowledgeService : IAsyncDisposable
 				Score = 1.0 / (index + 1),
 			})
 			.Take(Math.Max(0, limit)).ToList();
-	}
 
 	/// <summary>将 Echo 转换为不声称亲历的短提示。</summary>
-	public IReadOnlyList<MemoryEcho> SearchEchoes(string query, int limit = 2) => SearchRows(query, Math.Max(limit * 4, 8))
+	public IReadOnlyList<MemoryEcho> SearchEchoes(string query, int limit = 2) =>
+		SelectEchoes(SearchRows(query, Math.Max(limit * 4, 8)), limit);
+
+	private static IReadOnlyList<MemoryEcho> SelectEchoes(IEnumerable<KnowledgeRow> rows, int limit) => rows
 		.Where(row => row.Awareness == KnowledgeAwareness.NoriEcho)
 		.Take(Math.Max(0, limit))
 		.Select((row, index) => new MemoryEcho
@@ -305,12 +312,10 @@ public sealed class KnowledgeService : IAsyncDisposable
 
 	private static IReadOnlyList<KnowledgeRow> SearchLikeKnowledgeRows(SqliteConnection connection, string query, int limit)
 	{
-		List<string> terms = [query];
-		if (query.Length >= 2)
-		{
-			terms.AddRange(Enumerable.Range(0, query.Length - 1).Select(index => query.Substring(index, 2)));
-		}
-		terms = terms.Where(term => term.Length > 0).Distinct(StringComparer.Ordinal).Take(24).ToList();
+		if (query.Length == 0) return [];
+		IEnumerable<string> terms = Enumerable.Range(0, query.Length - 1)
+			.Select(index => query.Substring(index, 2))
+			.Prepend(query).Distinct(StringComparer.Ordinal).Take(24);
 		using SqliteCommand command = connection.CreateCommand();
 		command.CommandText = """
 			SELECT id, heading, subheading, content, knowledge_type, awareness

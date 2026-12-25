@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.Http;
 using System.Text.Json;
 using Nori.Core.Live2D;
@@ -230,7 +231,8 @@ public sealed class RemoteModelInstaller
 
 	private static async Task<long> CopyLimitedAsync(Stream input, Stream output, long limit, Uri uri, CancellationToken cancellationToken)
 	{
-		byte[] buffer = new byte[64 * 1024];
+		using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(64 * 1024);
+		Memory<byte> buffer = owner.Memory[..(64 * 1024)];
 		long total = 0;
 		while (true)
 		{
@@ -238,7 +240,7 @@ public sealed class RemoteModelInstaller
 			if (read == 0) return total;
 			total += read;
 			if (total > limit) throw new ResourceException($"模型文件超出大小限制: {uri.AbsolutePath}");
-			await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+			await output.WriteAsync(buffer[..read], cancellationToken).ConfigureAwait(false);
 		}
 	}
 

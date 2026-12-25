@@ -302,23 +302,15 @@ public sealed class MemoryService : IAsyncDisposable
 		IReadOnlyList<RetrievalHit> keywordHits = _store.SearchKeyword(expanded, settings.KeywordTopK);
 		IReadOnlyList<RetrievalHit> vectorHits = vector is null
 			? []
-			: _store.SearchSemantic(vector, settings.VectorTopK, settings.MinSimilarity)
-			.Select((hit, index) => new RetrievalHit(hit.Item.Id, hit.Similarity, index + 1)).ToList();
-		IReadOnlyList<RetrievalHit> atomHits = _store.SearchAtomKeyword(expanded, 10);
-		Dictionary<long, MemoryAtom> atomsById = _store.GetAtomsByIds(atomHits.Select(hit => hit.MemoryId).ToArray());
-		IReadOnlyList<RetrievalHit> atomParentHits = atomHits
-			.Select((hit, index) => (Hit: hit, Rank: index + 1))
-			.Where(pair => atomsById.ContainsKey(pair.Hit.MemoryId))
-			.Select(pair => new RetrievalHit(atomsById[pair.Hit.MemoryId].ParentMemoryId, 1.0 / pair.Rank, pair.Rank))
-			.ToList();
+			: _store.SearchSemanticHits(vector, settings.VectorTopK, settings.MinSimilarity);
+		var (atomHits, atomParentHits) = _store.SearchAtomHits(expanded, 10);
 		IReadOnlyList<RetrievalHit> fused = RrfFusion.Fuse([keywordHits, vectorHits, atomParentHits], settings.RrfK);
-		Dictionary<long, double> scores = fused.ToDictionary(hit => hit.MemoryId, hit => hit.Score);
-		Dictionary<long, MemoryItem> candidates = _store.GetMany(scores.Keys.ToArray());
+		Dictionary<long, MemoryItem> candidates = _store.GetMany(fused);
 
 		DateTimeOffset now = DateTimeOffset.UtcNow;
-		List<(MemoryItem Item, double Score)> ranked = scores
-			.Where(pair => candidates.ContainsKey(pair.Key))
-			.Select(pair => (Item: candidates[pair.Key], Rrf: pair.Value))
+		List<(MemoryItem Item, double Score)> ranked = fused
+			.Where(hit => candidates.ContainsKey(hit.MemoryId))
+			.Select(hit => (Item: candidates[hit.MemoryId], Rrf: hit.Score))
 			.Select(pair => (Item: pair.Item, Score: DecayCalculator.FinalScore(pair.Rrf, pair.Item, now, settings.DecayEnabled)))
 			.Where(pair => (pair.Item.Status is "active" or "dormant") && pair.Score > 0)
 			.OrderByDescending(pair => pair.Score)
@@ -328,10 +320,10 @@ public sealed class MemoryService : IAsyncDisposable
 		long[] injectedIds = personal.Select(item => item.Id).ToArray();
 		if (markAccess) _store.MarkAccessed(injectedIds);
 		List<MemoryAtom> atoms = [.. _store.GetActiveAtomsByParents(injectedIds, 3)];
-		IReadOnlyList<RetrievedKnowledge> knowledge = TakeKnowledgeBudget(Knowledge?.Search(userText, 4) ?? [], 2200);
-		IReadOnlyList<MemoryEcho> echoes = (Knowledge?.SearchEchoes(userText, 2) ?? [])
-			.Select(echo => echo with {Content = echo.Content.Length > 320 ? echo.Content[..320] : echo.Content})
-			.Take(2)
+		var recall = Knowledge?.SearchContext(userText);
+		IReadOnlyList<RetrievedKnowledge> knowledge = TakeKnowledgeBudget(recall?.Knowledge ?? [], 2200);
+		IReadOnlyList<MemoryEcho> echoes = (recall?.Echoes ?? [])
+			.Select(echo => echo.Content.Length > 320 ? echo with {Content = echo.Content[..320]} : echo)
 			.ToList();
 
 		RecallDebugTrace? debug = settings.DebugRetrieval || includeDebug

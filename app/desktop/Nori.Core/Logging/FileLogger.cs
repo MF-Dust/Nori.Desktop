@@ -206,13 +206,14 @@ public sealed class FileLogger : IDisposable, IAsyncDisposable
 					TryMaintain();
 					nextMaintenance = DateTime.UtcNow + _options.MaintenanceInterval;
 				}
-				int processed = 0;
-				while (processed++ < _options.QueueCapacity && _queue.Reader.TryRead(out Pending? pending))
+				int sinceMaintenance = 0;
+				for (int processed = 0; processed < _options.QueueCapacity && _queue.Reader.TryRead(out Pending? pending); processed++)
 				{
 					active = pending;
 					if (pending.Barrier is not null)
 					{
 						TryMaintain();
+						sinceMaintenance = 0;
 						pending.Barrier.TrySetResult(Volatile.Read(ref _lastError) is null);
 						active = null;
 						continue;
@@ -236,9 +237,13 @@ public sealed class FileLogger : IDisposable, IAsyncDisposable
 					}
 					if (!written) Interlocked.Increment(ref _dropped);
 					active = null;
-					if (processed % 64 == 0) TryMaintain();
+					if (++sinceMaintenance == 64)
+					{
+						TryMaintain();
+						sinceMaintenance = 0;
+					}
 				}
-				if (processed > 1) TryMaintain();
+				if (sinceMaintenance > 0) TryMaintain();
 				if (Volatile.Read(ref _disposed) != 0 && _queue.Reader.Count == 0) break;
 			} while (await WaitForWorkAsync().ConfigureAwait(false));
 		}
@@ -301,14 +306,16 @@ public sealed class FileLogger : IDisposable, IAsyncDisposable
 		try
 		{
 			EnsureSafeDirectory();
-			FileInfo[] files = new DirectoryInfo(_directory).GetFiles()
+			FileInfo[] files = new DirectoryInfo(_directory).EnumerateFiles()
 				.Where(file => (file.Attributes & FileAttributes.ReparsePoint) == 0 && IsOwnedFile(file.Name))
 				.OrderBy(file => file.LastWriteTimeUtc).ToArray();
 			long total = files.Where(file => file.Extension == ".jsonl").Sum(file => file.Length);
+			string activeFile = $"nori_{DateTime.Now:yyyy-MM-dd}_{_sessionId}.jsonl";
+			DateTime cutoff = DateTime.UtcNow - _options.Retention;
 			foreach (FileInfo file in files)
 			{
-				if (file.Name == $"nori_{DateTime.Now:yyyy-MM-dd}_{_sessionId}.jsonl") continue;
-				if (file.LastWriteTimeUtc >= DateTime.UtcNow - _options.Retention
+				if (file.Name == activeFile) continue;
+				if (file.LastWriteTimeUtc >= cutoff
 					&& (file.Extension != ".jsonl" || total <= _options.TotalBytes)) continue;
 				long bytes = file.Length;
 				file.Delete();

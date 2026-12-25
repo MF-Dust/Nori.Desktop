@@ -77,6 +77,18 @@ internal static class SettingsJson
 		return item.ValueKind == JsonValueKind.Array ? item.EnumerateArray() : [];
 	}
 
+	public static IReadOnlyList<string> Strings(JsonElement value, string name, IReadOnlyList<string>? fallback = null)
+	{
+		JsonElement array = Property(value, name);
+		if (array.ValueKind != JsonValueKind.Array) return fallback ?? [];
+		List<string> result = new(array.GetArrayLength());
+		foreach (JsonElement item in array.EnumerateArray())
+		{
+			if (item.ValueKind == JsonValueKind.String && item.GetString() is {Length: > 0} text) result.Add(text);
+		}
+		return result;
+	}
+
 	public static IEnumerable<JsonElement> RootArray(JsonElement value)
 	{
 		if (value.ValueKind == JsonValueKind.Array) return value.EnumerateArray();
@@ -106,14 +118,10 @@ internal static class SettingsJson
 	public static T? Deserialize<T>(JsonElement value)
 	{
 		if (value.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return default;
-		return JsonSerializer.Deserialize<T>(value.GetRawText(), Options);
+		return value.Deserialize<T>(Options);
 	}
 
-	public static JsonElement Parse(string text)
-	{
-		using JsonDocument document = JsonDocument.Parse(text);
-		return document.RootElement.Clone();
-	}
+	public static JsonElement Parse(string text) => JsonElement.Parse(text);
 
 	public static JsonElement? TryParse(string text)
 	{

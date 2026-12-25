@@ -53,6 +53,13 @@ Idle ──▶ Listening ──▶ Transcribing ──▶ Thinking ──▶ Spe
    - 单条服务端 WebSocket 消息上限 `1 MiB`（`MaxIncomingMessageBytes`），避免超大帧耗尽内存。
    - 事件经 `BoundedSttEventChannel`（默认容量 256，背压超时 5s）发布 `SessionUpdated` / `InputCommitted` / `Delta` / `Completed` / `Failed` / `Error` / `Closed`，单调递增 `Sequence`；`RealtimeTranscriptionCoordinator` 按 `ItemId` 关联增量字幕与终态，并将单轮字幕限制在 `8192` 字符内（截断时保护 UTF-16 代理对不被拆半）。
 
+`OpenAiRealtimeTtsClient` 实现 OpenAI Realtime TTS 协议，作为已弃用 `/audio/speech` 工作流的默认替代：
+
+1. **地址与模型**：默认模型为 `gpt-realtime-2.1-mini`，端点规范化为 `wss://.../v1/realtime?model=<model>`；沿用同一 Realtime 地址安全校验。显式配置 `tts-1` / `tts-1-hd` / `gpt-4o-mini-tts` 仍走旧 Speech HTTP API，直至 OpenAI 计划的 2027-01-06 停用日。
+2. **无上下文精确朗读**：每一句发送 `response.create`，使用 `conversation = "none"`、空 `input` 与结尾为 `Say exactly the following:\n<text>` 的 instructions，避免把前序对话上下文或正文误当作需要回答的问题。
+3. **会话复用与参数边界**：同一轮朗读在模型、音色、端点和密钥不变时复用一条 WebSocket；Realtime 限制音频输出后不可改音色，因此音色变化会重建连接。语速通过 `session.update` 的 `audio.output.speed` 后处理参数配置并夹紧到 Realtime 允许的 `0.25–1.5`。
+4. **音频收束**：聚合 `response.output_audio.delta`（兼容 beta 名称 `response.audio.delta`）中的 Base64 PCM16LE 24kHz 单声道分片；仅在 `response.done` 为 `completed` 且音频非空后封装为 RIFF/WAV 交给既有播放流水线。服务端错误正文不回显，避免泄露密钥或用户文本。
+
 ### 1.4 连续 PCM 管线与 VAD
 
 - **任意块大小与声道适配**：`ContinuousAudioProcessor` 通过残余帧缓存对齐非整帧回调，并将多声道平均下混为单声道，避免跨设备回调丢帧或相位撕裂。
@@ -156,6 +163,7 @@ Nori.Desktop 2.1 在 `Nori.Core/Voice/Stt` 中定义了 `ILocalSttEngine`、`Loc
   - `EnergyVoiceActivityTests`、`RealtimeVoiceSessionTests`：能量检测灵敏度、静音超时收尾、前置环形缓冲、`BoundedAudioQueue` 容量上限与溢出保护。
 - **OpenAI Realtime GA 与事件背压**：
   - `OpenAiRealtimeSttTests`、`RealtimeStreamingSttIntegrationTests`：`OpenAiRealtimeSttUriBuilder` 安全校验（拒绝非环回明文/URL 凭据/非法查询参数）、`session.update` 握手、24kHz PCM16 帧分片与提交、`BoundedSttEventChannel` 背压、超时关闭与 `SttSanitizer` 密钥脱敏。
+  - `OpenAiRealtimeTtsTests`：Realtime TTS 地址/模型校验、无上下文 `response.create` 负载、语速 `session.update`、自定义音色对象、PCM 分片聚合为 WAV、同轮连接复用、音色变化重建、取消中止与密钥零泄露。
 - **提供商契约与能力注册表**：
   - `SttProvidersTests`：`OpenAiRealtimeSttProvider`、`GptTranscribeProvider`（含 `whisper-1` 降级）、`WhisperSttProvider` 协议与异常契约（已接入 `AppRuntime`）。
   - `LocalOfflineSttAndCapabilitiesTests`：`SttProviderRegistry` 能力路由与零名称硬编码验证、拒绝矛盾本地/非离线声明、`AllowNetwork = false` 严格本地且零云上传过滤、`LocalOfflineSttProvider` 如实保留底层离线声明并拒绝非离线引擎、`ProcessLocalSttEngine` 拒绝 UNC/网络路径与指向 UNC 的符号链接（零提前文件探测）、取消/超时等待子进程退出后再执行尽力覆写与删除、以及删除失败可观测暴露（外部进程适配器仍未挂载到桌面运行时）。
@@ -185,5 +193,5 @@ Nori.Desktop 2.1 在 `Nori.Core/Voice/Stt` 中定义了 `ILocalSttEngine`、`Loc
    - [ ] 蓝牙耳机切换 HSP/HFP 配置文件后重新开始监听，确认采集与重采样正常。
 4. **跨平台系统休眠与真实端点验证**
    - [ ] 三平台在开启或暂停实时语音后使设备进入睡眠/合盖休眠再唤醒，验证现有链路安全回到可手动重试状态，不残留僵尸线程或占用锁；主动停止后重新插入设备及唤醒不能自动开麦。
-   - [ ] 配置真实 OpenAI API Key 验证 `wss://api.openai.com/v1/realtime?intent=transcription`（`gpt-live-transcribe`）增量字幕、提交与打断；并在人为断网/断开代理时验证超时释放、提交前批处理回退与「将转写追加到草稿」草稿保护功能。
+   - [ ] 配置真实 OpenAI API Key 验证 `wss://api.openai.com/v1/realtime?intent=transcription`（`gpt-live-transcribe`）增量字幕、提交与打断；验证 `wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini` 的 TTS 朗读、语速/音色与长句分段；并在人为断网/断开代理时验证超时释放、提交前批处理回退与「将转写追加到草稿」草稿保护功能。
    - [ ] **（待外部引擎包挂接及本地模式启动路径开放后执行）**接入真实本地 `whisper.cpp`（或外部 `ILocalSttEngine` 扩展）配合真实模型权重在三平台实测冷加载耗时、内存峰值与端到端延迟，并确认 `--safe-mode` 与断网状态下可完整离线识别且临时音频目录零残留。

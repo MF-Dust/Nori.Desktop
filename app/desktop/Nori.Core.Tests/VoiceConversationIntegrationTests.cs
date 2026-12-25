@@ -33,6 +33,8 @@ public sealed class VoiceConversationIntegrationTests : IDisposable
 		_config.InitDefaults("test");
 		_config.Set("tts_provider", new ConfigValue.Text("openai"));
 		_config.Set("tts_base_url", new ConfigValue.Text("http://127.0.0.1:9880/v1"));
+		// 这些集成测试用 HTTP 假后端验证流水线，不测 Realtime 协议本身。
+		_config.Set("tts_model", new ConfigValue.Text("tts-1"));
 	}
 
 	[Theory]

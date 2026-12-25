@@ -65,7 +65,9 @@ public sealed class RealtimeVoiceSessionTests
 		int cleaned = 0;
 		session.PhaseChanged += phase =>
 		{
-			if (phase == RealtimeVoicePhase.Idle && SynchronizationContext.Current is null)
+			// 关键是事件不能依赖会丢弃 Post 的调用方上下文；收尾若全部同步完成，
+			// 在当前上下文内联触发同样是合法且不会卡死的实现。
+			if (phase == RealtimeVoicePhase.Idle)
 				Interlocked.Increment(ref cleaned);
 		};
 		await Task.Run(() =>
@@ -453,6 +455,8 @@ public sealed class RealtimeVoiceSessionTests
 		ConfigStore config = new(opened);
 		config.InitDefaults("test");
 		config.Set("tts_provider", new ConfigValue.Text("openai"));
+		// 这里用 HTTP 假后端验证普通朗读路径，不测 Realtime 协议本身。
+		config.Set("tts_model", new ConfigValue.Text("tts-1"));
 		using HttpClient http = new(new WavHandler());
 		using VoiceService voice = new(http, config, playback, () => null);
 		int stops = 0;

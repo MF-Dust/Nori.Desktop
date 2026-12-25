@@ -27,7 +27,7 @@
 		<!-- 四种模型协议 (OpenAI Chat/Responses、Anthropic、Gemini) 统一由 LlmTornado 实现，适配层见 Chat/Tornado。 -->
 		<PackageReference Include="LlmTornado" Version="3.8.73"/>
 		<PackageReference Include="AngleSharp" Version="1.7.1"/>
-		<PackageReference Include="YamlDotNet" Version="18.1.0"/>
+		<PackageReference Include="YamlDotNet" Version="18.1.2"/>
 		<PackageReference Include="NLog" Version="6.2.0"/>
 		<!-- 与 Avalonia.FreeDesktop 共用同一 D-Bus 实现，探测实际托盘宿主。 -->
 		<PackageReference Include="Tmds.DBus.Protocol" Version="0.94.1"/>

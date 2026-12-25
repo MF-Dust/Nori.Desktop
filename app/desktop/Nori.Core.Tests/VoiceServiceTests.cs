@@ -21,6 +21,7 @@ public class VoiceServiceTests : IDisposable
 		_config.InitDefaults("0.1.0");
 		_config.Set("tts_provider", new ConfigValue.Text("openai"));
 		_config.Set("tts_base_url", new ConfigValue.Text("http://127.0.0.1:9880/v1"));
+		_config.Set("tts_model", new ConfigValue.Text("tts-1"));
 	}
 
 	[Theory]
@@ -46,6 +47,40 @@ public class VoiceServiceTests : IDisposable
 		Assert.Equal(2, playback.Played.Count);
 		Assert.All(playback.Played, audio => Assert.Equal("audio/wav", audio.Mime));
 		Assert.False(voice.IsSpeaking);
+	}
+
+	[Fact]
+	public async Task OpenAIRealtime在同一轮朗读中复用连接并逐句合成()
+	{
+		_config.Set("tts_model", new ConfigValue.Text(OpenAiTtsProvider.DefaultRealtimeModel));
+		_config.Set("tts_api_key", new ConfigValue.Text("sk-realtime-pipeline"));
+		FakeRealtimeTransport transport = new();
+		transport.QueueIncomingText("{\"type\":\"session.created\",\"session\":{\"id\":\"sess_test\"}}");
+		transport.QueueIncomingText("{\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}");
+		transport.QueueIncomingText("{\"type\":\"response.output_audio.delta\",\"response_id\":\"resp_1\",\"delta\":\"AQI=\"}");
+		transport.QueueIncomingText("{\"type\":\"response.output_audio.done\",\"response_id\":\"resp_1\"}");
+		transport.QueueIncomingText("{\"type\":\"response.done\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}");
+		transport.QueueIncomingText("{\"type\":\"response.created\",\"response\":{\"id\":\"resp_2\"}}");
+		transport.QueueIncomingText("{\"type\":\"response.output_audio.delta\",\"response_id\":\"resp_2\",\"delta\":\"AwQ=\"}");
+		transport.QueueIncomingText("{\"type\":\"response.output_audio.done\",\"response_id\":\"resp_2\"}");
+		transport.QueueIncomingText("{\"type\":\"response.done\",\"response\":{\"id\":\"resp_2\",\"status\":\"completed\"}}");
+		int factoryCalls = 0;
+		FakePlayback playback = new();
+		using HttpClient client = new(new FailingHandler());
+		using VoiceService voice = new(client, _config, playback, () => null, null, null, () =>
+		{
+			factoryCalls++;
+			return transport;
+		});
+
+		await voice.SpeakAsync("第一句。第二句！");
+
+		Assert.Equal(2, playback.Played.Count);
+		Assert.All(playback.Played, audio => Assert.Equal("audio/wav", audio.Mime));
+		Assert.Equal(1, factoryCalls);
+		Assert.Equal(2, transport.SentTextMessages.Count);
+		Assert.True(transport.CloseCalled);
+		Assert.False(transport.Aborted);
 	}
 
 	[Fact]
@@ -178,6 +213,22 @@ public class VoiceServiceTests : IDisposable
 
 		Assert.Equal(1, handler.RequestCount); // 整段一次合成，不因三个句子拆成三次
 		Assert.Single(playback.Played);
+	}
+
+	[Fact]
+	public async Task OpenAI模型变化不会命中旧合成缓存()
+	{
+		CountingHandler handler = new();
+		using HttpClient client = new(handler);
+		using VoiceService voice = new(client, _config, null, () => null);
+
+		await voice.SynthesizeAsync("同一句话", null, CancellationToken.None);
+		await voice.SynthesizeAsync("同一句话", null, CancellationToken.None);
+		Assert.Equal(1, handler.RequestCount);
+
+		_config.Set("tts_model", new ConfigValue.Text("tts-1-hd"));
+		await voice.SynthesizeAsync("同一句话", null, CancellationToken.None);
+		Assert.Equal(2, handler.RequestCount);
 	}
 
 	[Theory]

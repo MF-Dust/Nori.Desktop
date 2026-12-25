@@ -48,24 +48,111 @@ internal static class VoiceHttp
 	}
 }
 
-/// <summary>OpenAI 兼容 TTS 适配器 (/v1/audio/speech)。</summary>
-public sealed class OpenAiTtsProvider(HttpClient httpClient, ConfigStore config) : ITtsProvider
+/// <summary>
+/// OpenAI TTS 适配器。
+///
+/// 新默认模型走 Realtime WebSocket 协议；显式配置的 tts-1/tts-1-hd/gpt-4o-mini-tts
+/// 仍走旧 /v1/audio/speech，以兼容尚未迁移的自定义 OpenAI 兼容端点。
+/// </summary>
+public sealed class OpenAiTtsProvider : ITtsProvider, IAsyncDisposable
 {
+	/// <summary>OpenAI 当前推荐的实时 TTS 模型。</summary>
+	public const string DefaultRealtimeModel = "gpt-realtime-2.1-mini";
+
+	/// <summary>Realtime API 当前推荐的默认音色。</summary>
+	public const string DefaultRealtimeVoice = "marin";
+
+	private readonly HttpClient _httpClient;
+	private readonly ConfigStore _config;
+	private readonly Func<IRealtimeWebSocketTransport>? _transportFactory;
+	private readonly object _realtimeGate = new();
+	private OpenAiRealtimeTtsClient? _realtimeClient;
+	private int _disposed;
+
+	public OpenAiTtsProvider(HttpClient httpClient, ConfigStore config)
+		: this(httpClient, config, null)
+	{
+	}
+
+	internal OpenAiTtsProvider(HttpClient httpClient, ConfigStore config, Func<IRealtimeWebSocketTransport>? transportFactory)
+	{
+		_httpClient = httpClient;
+		_config = config;
+		_transportFactory = transportFactory;
+	}
+
 	public string Name => "openai";
 
 	public async Task<EncodedAudio> SynthesizeAsync(string text, TtsSynthesizeOptions options, CancellationToken cancellationToken)
 	{
-		string baseUrl = (config.GetStringOr("tts_base_url", "") is {Length: > 0} saved ? saved : "https://api.openai.com/v1").Trim().TrimEnd('/');
-		string apiKey = config.GetStringOr("tts_api_key", "");
-		string model = config.GetStringOr("tts_model", "tts-1").Trim();
-		if (model.Length == 0) model = "tts-1";
-		if (!baseUrl.EndsWith("/audio/speech", StringComparison.OrdinalIgnoreCase)) baseUrl += "/audio/speech";
+		ThrowIfDisposed();
+		string baseUrl = (_config.GetStringOr("tts_base_url", "") is {Length: > 0} saved ? saved : OpenAiRealtimeSttUriBuilder.DefaultBaseUrl).Trim().TrimEnd('/');
+		string apiKey = NormalizeApiKey(_config.GetStringOr("tts_api_key", ""));
+		string model = _config.GetStringOr("tts_model", DefaultRealtimeModel).Trim();
+		if (model.Length == 0) model = DefaultRealtimeModel;
 
+		if (UsesRealtimeApi(model))
+		{
+			Uri endpoint = OpenAiRealtimeSttUriBuilder.BuildRealtimeModelUri(baseUrl, model);
+			string voice = NormalizeRealtimeVoice(options.Voice);
+			OpenAiRealtimeTtsClient client = GetOrCreateRealtimeClient();
+			return await client.SynthesizeAsync(
+				new OpenAiRealtimeTtsClient.SynthesisRequest(endpoint, apiKey, model, voice, text, options),
+				cancellationToken).ConfigureAwait(false);
+		}
+
+		return await SynthesizeSpeechApiAsync(baseUrl, apiKey, model, text, options, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <summary>判断模型是否必须使用 Realtime API；旧 Speech API 模型保持原 HTTP 协议。</summary>
+	internal static bool UsesRealtimeApi(string model) =>
+		model.Trim().StartsWith("gpt-realtime", StringComparison.OrdinalIgnoreCase);
+
+	/// <summary>判断 OpenAI 已弃用的 Speech API 模型，用于服务商切换时迁移默认值。</summary>
+	internal static bool IsDeprecatedSpeechModel(string model)
+	{
+		string normalized = model.Trim();
+		return normalized.Equals("tts-1", StringComparison.OrdinalIgnoreCase)
+			|| normalized.Equals("tts-1-hd", StringComparison.OrdinalIgnoreCase)
+			|| normalized.StartsWith("gpt-4o-mini-tts", StringComparison.OrdinalIgnoreCase);
+	}
+
+	/// <summary>判断声音名是否为 OpenAI 内建音色；自定义 voice_ 标识不在此列。</summary>
+	internal static bool IsKnownOpenAiVoice(string voice) =>
+		voice.Trim().ToLowerInvariant() is "alloy" or "ash" or "ballad" or "coral" or "echo"
+			or "sage" or "shimmer" or "verse" or "marin" or "cedar" or "fable" or "nova" or "onyx";
+
+	/// <summary>把旧 Speech API 专有音色映射到 Realtime 可用音色，不修改用户保存的配置。</summary>
+	internal static string NormalizeRealtimeVoice(string? voice)
+	{
+		string normalized = (voice ?? "").Trim();
+		if (normalized.Length == 0) return DefaultRealtimeVoice;
+		string lower = normalized.ToLowerInvariant();
+		return lower switch
+		{
+			"nova" => "marin",
+			"fable" => "ballad",
+			"onyx" => "cedar",
+			"alloy" or "ash" or "ballad" or "coral" or "echo" or "sage" or "shimmer" or "verse" or "marin" or "cedar" => lower,
+			_ => normalized,
+		};
+	}
+
+	private async Task<EncodedAudio> SynthesizeSpeechApiAsync(
+		string baseUrl,
+		string apiKey,
+		string model,
+		string text,
+		TtsSynthesizeOptions options,
+		CancellationToken cancellationToken)
+	{
+		if (!baseUrl.EndsWith("/audio/speech", StringComparison.OrdinalIgnoreCase)) baseUrl += "/audio/speech";
+		string voice = options.Voice is {Length: > 0} configuredVoice ? configuredVoice.Trim() : "nova";
 		JsonObject payload = new()
 		{
 			["model"] = model,
 			["input"] = text,
-			["voice"] = options.Voice is {Length: > 0} ? options.Voice : "nova",
+			["voice"] = CreateVoiceNode(voice),
 			["speed"] = options.Speed,
 			["response_format"] = "wav",
 		};
@@ -74,18 +161,72 @@ public sealed class OpenAiTtsProvider(HttpClient httpClient, ConfigStore config)
 		{
 			Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json"),
 		};
-		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+		if (apiKey.Length > 0)
+		{
+			request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+		}
 
-		using HttpResponseMessage response = await VoiceHttp.SendAsync(httpClient, request, Name, cancellationToken);
+		using HttpResponseMessage response = await VoiceHttp.SendAsync(_httpClient, request, Name, cancellationToken);
 		if (!response.IsSuccessStatusCode)
 		{
 			string error = await ReadErrorAsync(response, cancellationToken);
+			if (apiKey.Length > 0) error = error.Replace(apiKey, "[redacted]", StringComparison.Ordinal);
+			error = SttSanitizer.RedactError(error);
 			throw new VoiceProviderException(
 				Name, VoiceFailureKind.HttpRejected,
 				$"OpenAI TTS 请求失败: HTTP {(int)response.StatusCode} {error}",
 				httpStatusCode: (int)response.StatusCode);
 		}
 		return await VoiceHttpContent.ReadAudioAsync(response.Content, cancellationToken);
+	}
+
+	private static JsonNode CreateVoiceNode(string voice)
+	{
+		if (voice.StartsWith("voice_", StringComparison.Ordinal))
+		{
+			return new JsonObject { ["id"] = voice };
+		}
+		return JsonValue.Create(voice)!;
+	}
+
+	private OpenAiRealtimeTtsClient GetOrCreateRealtimeClient()
+	{
+		lock (_realtimeGate)
+		{
+			ThrowIfDisposed();
+			return _realtimeClient ??= new OpenAiRealtimeTtsClient(_transportFactory);
+		}
+	}
+
+	private static string NormalizeApiKey(string? apiKey)
+	{
+		if (string.IsNullOrWhiteSpace(apiKey)) return string.Empty;
+		string trimmed = apiKey.Trim();
+		if (trimmed.Any(char.IsControl))
+		{
+			throw new InvalidOperationException("OpenAI TTS API Key 包含无效控制字符");
+		}
+		return trimmed;
+	}
+
+	private void ThrowIfDisposed()
+	{
+		if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(OpenAiTtsProvider));
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+		OpenAiRealtimeTtsClient? client;
+		lock (_realtimeGate)
+		{
+			client = _realtimeClient;
+			_realtimeClient = null;
+		}
+		if (client is not null)
+		{
+			await client.DisposeAsync().ConfigureAwait(false);
+		}
 	}
 
 	private static async Task<string> ReadErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)

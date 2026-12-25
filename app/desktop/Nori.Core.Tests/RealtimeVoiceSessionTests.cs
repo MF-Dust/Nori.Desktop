@@ -453,6 +453,8 @@ public sealed class RealtimeVoiceSessionTests
 		ConfigStore config = new(opened);
 		config.InitDefaults("test");
 		config.Set("tts_provider", new ConfigValue.Text("openai"));
+		// 这里用 HTTP 假后端验证普通朗读路径，不测 Realtime 协议本身。
+		config.Set("tts_model", new ConfigValue.Text("tts-1"));
 		using HttpClient http = new(new WavHandler());
 		using VoiceService voice = new(http, config, playback, () => null);
 		int stops = 0;

@@ -273,6 +273,7 @@ public partial class BridgeCommandsTests
 		_config.Set("tts_auto_play", new ConfigValue.Boolean(true));
 		_config.Set("tts_provider", new ConfigValue.Text("openai"));
 		_config.Set("tts_base_url", new ConfigValue.Text("https://chat.invalid/v1"));
+		_config.Set("tts_model", new ConfigValue.Text("tts-1"));
 		_config.Set("tts_api_key", new ConfigValue.Text("test-voice-secret"));
 		using NativeChatTestSource source = new();
 		TaskCompletionSource<JsonElement> completed = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -61,6 +61,24 @@ public class ZipExtractorTests
 		Assert.Equal(expected, ZipExtractor.FindCommonTopDirectory(paths));
 
 	[Fact]
+	public void 目标已存在时保留原文件()
+	{
+		DirectoryInfo root = Directory.CreateTempSubdirectory("nori-zip-");
+		try
+		{
+			string zipPath = Path.Combine(root.FullName, "pack.zip");
+			string target = root.CreateSubdirectory("out").FullName;
+			string original = Path.Combine(target, "model.json");
+			File.WriteAllText(original, "原内容");
+			WriteZipEntries(zipPath, ("model.json", "新内容"));
+
+			Assert.ThrowsAny<IOException>(() => ZipExtractor.Extract(zipPath, target));
+			Assert.Equal("原内容", File.ReadAllText(original));
+		}
+		finally { root.Delete(true); }
+	}
+
+	[Fact]
 	public void 解压时剥掉多余顶层目录()
 	{
 		string root = Path.Combine(Path.GetTempPath(), $"nori-zip-{Guid.NewGuid():N}");

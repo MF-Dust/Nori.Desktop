@@ -18,9 +18,12 @@ public static partial class SensitiveDataRedactor
 		if (string.IsNullOrEmpty(value)) return string.Empty;
 		string scrubbed = value;
 		scrubbed = CredentialUrlRegex().Replace(scrubbed, "$1[redacted]@");
-		scrubbed = JsonSecretRegex().Replace(scrubbed, "$1[redacted]$3");
+		scrubbed = DoubleQuotedSecretRegex().Replace(scrubbed, "$1[redacted]$2");
+		scrubbed = SingleQuotedSecretRegex().Replace(scrubbed, "$1[redacted]$2");
+		scrubbed = HeaderSecretRegex().Replace(scrubbed, "$1$2[redacted]");
 		scrubbed = QuerySecretRegex().Replace(scrubbed, "$1[redacted]");
 		scrubbed = AssignmentSecretRegex().Replace(scrubbed, "$1[redacted]");
+		scrubbed = BearerSecretRegex().Replace(scrubbed, "$1[redacted]");
 		scrubbed = PathRegex().Replace(scrubbed, "[path]");
 		return scrubbed.Length > MaxTextLength ? scrubbed[..MaxTextLength] : scrubbed;
 	}
@@ -33,17 +36,28 @@ public static partial class SensitiveDataRedactor
 	/// <summary>构造可写入本地日志的异常摘要。</summary>
 	public static string ExceptionSummary(Exception? exception) => ExceptionType(exception);
 
+	private const string SecretKeyPattern = @"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|(?:proxy-)?authorization|bearer|token|password|secret|cookie)";
+
 	[GeneratedRegex(@"(?i)(https?://)[^\s/@:]+(?::[^\s/@]*)?@", RegexOptions.CultureInvariant)]
 	private static partial Regex CredentialUrlRegex();
 
-	[GeneratedRegex(@"(?i)([""']?(?:api[_-]?key|authorization|bearer|token|password|secret|cookie)[""']?\s*[:=]\s*[""']?)([^""'\s,;&}]+)([""']?)", RegexOptions.CultureInvariant)]
-	private static partial Regex JsonSecretRegex();
+	[GeneratedRegex(@"(?i)([""']?" + SecretKeyPattern + @"[""']?\s*[:=]\s*"")(?:\\.|[^""\\\r\n])*("")?", RegexOptions.CultureInvariant)]
+	private static partial Regex DoubleQuotedSecretRegex();
 
-	[GeneratedRegex(@"(?i)([?&](?:api[_-]?key|authorization|bearer|token|password|secret|cookie)=)[^&#\s]*", RegexOptions.CultureInvariant)]
+	[GeneratedRegex(@"(?i)([""']?" + SecretKeyPattern + @"[""']?\s*[:=]\s*')(?:\\.|[^'\\\r\n])*(')?", RegexOptions.CultureInvariant)]
+	private static partial Regex SingleQuotedSecretRegex();
+
+	[GeneratedRegex(@"(?i)\b((?:proxy-)?authorization|cookie)(\s*:\s*)(?![""'])[^\r\n]+", RegexOptions.CultureInvariant)]
+	private static partial Regex HeaderSecretRegex();
+
+	[GeneratedRegex(@"(?i)([?&]" + SecretKeyPattern + @"=)[^&#\s]*", RegexOptions.CultureInvariant)]
 	private static partial Regex QuerySecretRegex();
 
-	[GeneratedRegex(@"(?i)((?:api[_-]?key|authorization|bearer|token|password|secret|cookie)\s*[:=]\s*)[^\s,;]+", RegexOptions.CultureInvariant)]
+	[GeneratedRegex(@"(?i)(" + SecretKeyPattern + @"\s*[:=]\s*)(?![""'])[^\s,;]+", RegexOptions.CultureInvariant)]
 	private static partial Regex AssignmentSecretRegex();
+
+	[GeneratedRegex(@"(?i)(?<![A-Za-z0-9_])(bearer\s+)[^\s,;""'}\]]+", RegexOptions.CultureInvariant)]
+	private static partial Regex BearerSecretRegex();
 
 	[GeneratedRegex(@"(?i)(?:[A-Za-z]:\\|/Users/|/home/|/tmp/|/var/folders/)[^\r\n\s]+", RegexOptions.CultureInvariant)]
 	private static partial Regex PathRegex();

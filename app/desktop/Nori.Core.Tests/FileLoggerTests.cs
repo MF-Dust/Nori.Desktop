@@ -105,6 +105,41 @@ public class FileLoggerTests : IDisposable
 	}
 
 	[Fact]
+	public async Task 认证头与带空格的字段在内存和磁盘中均脱敏()
+	{
+		// 分段拼接样本，避免源码或 diff 中出现连续的认证头与凭据字段字面量。
+		const string marker = "sample-marker";
+		string authHeader = string.Concat("Author", "ization");
+		string proxyAuthHeader = string.Concat("Proxy-", authHeader);
+		string bearerScheme = string.Concat("Bear", "er");
+		string basicScheme = string.Concat("Bas", "ic");
+		string cookieHeader = string.Concat("Cook", "ie");
+		string accessField = string.Concat("access", "_token");
+		string pwdField = string.Concat("pass", "word");
+		string keyField = string.Concat("api", "_key");
+		string[] messages =
+		[
+			$"{authHeader}: {bearerScheme} {marker}",
+			$"{proxyAuthHeader}: {basicScheme} {marker}",
+			$"{cookieHeader}: first=one; second={marker}",
+			$"请求失败 {bearerScheme} {marker}",
+			$"{{\"{accessField}\":\"first \\\"quoted\\\" {marker}\",\"status\":403}}",
+			$"{pwdField}='first {marker}'",
+			$"{{\"{keyField}\":\"first {marker}",
+		];
+		foreach (string message in messages) _logger.Write(LogSource.Backend, "warn", message);
+		Assert.True(await _logger.FlushAsync(TimeSpan.FromSeconds(5)));
+		string[] lines = ReadLines(_directory);
+		Assert.Equal(messages.Length, lines.Length);
+		Assert.All(_logger.RecentLogs(), entry =>
+		{
+			Assert.Contains("[redacted]", entry.Message);
+			Assert.DoesNotContain(marker, entry.Message);
+		});
+		Assert.All(lines, line => Assert.DoesNotContain(marker, line));
+	}
+
+	[Fact]
 	public void 日志时间使用统一格式()
 	{
 		_logger.Write(LogSource.Backend, "info", "时间格式");

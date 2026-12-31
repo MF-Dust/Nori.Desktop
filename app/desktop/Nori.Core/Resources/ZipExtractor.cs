@@ -213,10 +213,12 @@ public static class ZipExtractor
 		CancellationToken cancellationToken,
 		ZipExtractionLimits limits)
 	{
+		bool created = false;
 		try
 		{
 			using Stream input = entry.Open();
 			using FileStream output = new(outPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024, FileOptions.SequentialScan);
+			created = true;
 			byte[] buffer = new byte[64 * 1024];
 			long copied = 0;
 			while (true)
@@ -238,9 +240,12 @@ public static class ZipExtractor
 		}
 		catch
 		{
-			try { File.Delete(outPath); }
-			catch (IOException) { }
-			catch (UnauthorizedAccessException) { }
+			if (created)
+			{
+				try { File.Delete(outPath); }
+				catch (IOException) { }
+				catch (UnauthorizedAccessException) { }
+			}
 			throw;
 		}
 	}

@@ -14,12 +14,12 @@ public class SecretProtectorTests
 	public void 往返加解密()
 	{
 		byte[] key = Key(0x11);
-		string cipher = SecretProtector.Protect(key, "sk-hello-世界");
+		string cipher = SecretProtector.Protect(key, "TEST_ONLY_API_KEY_HELLO-世界");
 
 		Assert.StartsWith(SecretProtector.Prefix, cipher, StringComparison.Ordinal);
-		Assert.DoesNotContain("sk-hello", cipher, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_HELLO", cipher, StringComparison.Ordinal);
 		Assert.True(SecretProtector.TryUnprotect(key, cipher, out string plain));
-		Assert.Equal("sk-hello-世界", plain);
+		Assert.Equal("TEST_ONLY_API_KEY_HELLO-世界", plain);
 	}
 
 	[Fact]
@@ -136,7 +136,7 @@ public class SecretKeyStoreTests : IDisposable
 	public void 已有本地密钥不会被恢复的系统密钥环替换()
 	{
 		byte[] local = new SecretKeyStore(_dir, () => new(SecretKeyStore.PlatformKeyStatus.NotFound), _ => SecretKeyStore.PlatformKeyWriteStatus.Failed).LoadOrCreate();
-		string cipher = SecretProtector.ProtectV2(local, "llm_api_key", "existing-secret");
+		string cipher = SecretProtector.ProtectV2(local, "llm_api_key", "TEST_ONLY_EXISTING_API_KEY");
 		int platformReads = 0;
 		SecretKeyStore reopened = new(_dir, () => { platformReads++; return new(SecretKeyStore.PlatformKeyStatus.Found, new byte[SecretKeyStore.KeySize]); },
 			_ => throw new InvalidOperationException("不得覆盖主密钥"));
@@ -147,7 +147,7 @@ public class SecretKeyStoreTests : IDisposable
 		Assert.Equal(0, platformReads);
 		Assert.Equal(!OperatingSystem.IsWindows(), reopened.IsFileFallback);
 		Assert.True(SecretProtector.TryUnprotectV2(loaded, "llm_api_key", cipher, out string plain));
-		Assert.Equal("existing-secret", plain);
+		Assert.Equal("TEST_ONLY_EXISTING_API_KEY", plain);
 	}
 
 	[Fact]

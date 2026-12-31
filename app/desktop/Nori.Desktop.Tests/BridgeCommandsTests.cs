@@ -365,7 +365,7 @@ public partial class BridgeCommandsTests : IDisposable
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyEnabled, new ConfigValue.Boolean(true));
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("http://nori-network-test.invalid"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("sk-unreachable"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_UNREACHABLE"));
 		_config.Set(LuoLiCoreSettingsStore.KeySessionId, new ConfigValue.Text("sess_fixed"));
 	}
 }

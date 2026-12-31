@@ -10,7 +10,7 @@ namespace Nori.Core.Tests;
 /// </summary>
 public sealed class SignInFormTests
 {
-	private static SignInForm Filled(string email = "a@example.com", string password = "correct horse battery")
+	private static SignInForm Filled(string email = "a@example.com", string password = "TEST_ONLY_PASSWORD")
 	{
 		SignInForm form = new(SignInMethod.Password);
 		form.SetEmail(email);
@@ -76,7 +76,7 @@ public sealed class SignInFormTests
 		form.SetPassword("短了点");
 		Assert.False(form.State.CanSubmit);
 
-		form.SetPassword("correct horse battery staple");
+		form.SetPassword("TEST_ONLY_PASSWORD_LONG");
 		Assert.True(form.State.CanSubmit);
 		Assert.Equal("登录", form.State.SubmitLabel);
 	}
@@ -191,7 +191,7 @@ public sealed class SignInFormTests
 		form.UseMethod(SignInMethod.Code);
 
 		Assert.Equal("a@example.com", form.State.Email);
-		Assert.Equal("correct horse battery", form.State.Password);
+		Assert.Equal("TEST_ONLY_PASSWORD", form.State.Password);
 		Assert.Equal("", form.State.Code);
 		Assert.Equal(SignInMethod.Password, form.State.Method);
 	}

@@ -41,7 +41,7 @@ public sealed class AgentEngineLuoLiCoreTests : IDisposable
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyEnabled, new ConfigValue.Boolean(enabled));
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("http://127.0.0.1:3000"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("sk-test"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_TEST"));
 		_config.Set(LuoLiCoreSettingsStore.KeySessionId, new ConfigValue.Text("sess_fixed"));
 	}
 
@@ -191,7 +191,7 @@ public sealed class AgentEngineLuoLiCoreTests : IDisposable
 	private void ConfigureLocalLlm()
 	{
 		_config.Set(AiSettingsStore.KeyLlmBaseUrl, new ConfigValue.Text("https://llm.example/v1"));
-		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("sk-local"));
+		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_LOCAL"));
 		_config.Set(AiSettingsStore.KeyLlmModel, new ConfigValue.Text("m"));
 	}
 

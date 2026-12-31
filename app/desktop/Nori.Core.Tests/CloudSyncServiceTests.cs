@@ -78,7 +78,7 @@ public sealed class CloudSyncServiceTests : IDisposable
 	private void SignIn() => _session.Save(new CloudAccount
 	{
 		Email = "a@b.com",
-		Token = "tok-123",
+		Token = "TEST_ONLY_TOKEN",
 		ExpiresAt = "2027-01-01T00:00:00.000Z",
 	}, SignInMethod.Code);
 
@@ -417,7 +417,7 @@ public sealed class CloudSyncServiceTests : IDisposable
 	private void SignInAs(string email) => _session.Save(new CloudAccount
 	{
 		Email = email,
-		Token = "tok-" + email,
+		Token = "TEST_ONLY_TOKEN_" + email,
 		ExpiresAt = "2027-01-01T00:00:00.000Z",
 	}, SignInMethod.Code);
 

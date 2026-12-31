@@ -37,7 +37,7 @@ public sealed class PetInteractionReactionServiceTests : IDisposable
 		_config.InitDefaults("0.1.0");
 		_config.Set("llm_provider", new ConfigValue.Text("openai"));
 		_config.Set("llm_api_base", new ConfigValue.Text("https://example.invalid/v1"));
-		_config.Set("llm_api_key", new ConfigValue.Text("secret"));
+		_config.Set("llm_api_key", new ConfigValue.Text("TEST_ONLY_API_KEY"));
 		_config.Set("llm_model", new ConfigValue.Text("test-model"));
 		_config.Set("nori_user_persona", new ConfigValue.Text("温柔但喜欢吐槽"));
 	}
@@ -65,7 +65,7 @@ public sealed class PetInteractionReactionServiceTests : IDisposable
 		Assert.Single(adapter.Messages!);
 		Assert.DoesNotContain("chat", adapter.Messages[0].Content, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("screen", adapter.Messages[0].Content, StringComparison.OrdinalIgnoreCase);
-		Assert.DoesNotContain("secret", adapter.Messages[0].Content, StringComparison.OrdinalIgnoreCase);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", adapter.Messages[0].Content, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("温柔但喜欢吐槽", adapter.Messages[0].Content, StringComparison.Ordinal);
 	}
 

@@ -138,13 +138,13 @@ public sealed class AgentExecutionJournalTests
 		journal.Open("one");
 		journal.Open("two");
 		AgentExecutionRequest third = journal.Open("three");
-		third.ToolStarted(0, "call", new string('测', 400) + " token=secret-value");
+		third.ToolStarted(0, "call", new string('测', 400) + " token=TEST_ONLY_TOKEN");
 
 		AgentExecutionSnapshot snapshot = journal.Snapshot();
 		Assert.True(snapshot.Events.Count <= 2);
 		Assert.DoesNotContain(snapshot.Events, ev => ev.SessionId == "one");
 		string json = JsonSerializer.Serialize(snapshot);
-		Assert.DoesNotContain("secret-value", json, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN", json, StringComparison.Ordinal);
 		Assert.DoesNotContain(new string('测', 80), json, StringComparison.Ordinal);
 	}
 
@@ -152,16 +152,16 @@ public sealed class AgentExecutionJournalTests
 	public void 快照不包含正文密钥路径或异常消息()
 	{
 		using AgentExecutionJournal journal = new();
-		AgentExecutionRequest request = journal.Open("session api_key=secret-value C:\\Users\\Nori\\chat.log");
+		AgentExecutionRequest request = journal.Open("session api_key=TEST_ONLY_API_KEY C:\\Users\\Nori\\chat.log");
 		request.Model(0, 30, AgentExecutionStatus.Success, null, null);
-		request.ToolStarted(0, "id:" + new string('x', 300) + "\n/home/user/secret.txt", "tool\r\ntoken=another-secret");
+		request.ToolStarted(0, "id:" + new string('x', 300) + "\n/home/user/secret.txt", "tool\r\ntoken=TEST_ONLY_TOKEN");
 		request.FinishTool(0, "id:" + new string('x', 300) + "\n/home/user/secret.txt", "tool", 1,
-			AgentExecutionStatus.Failed, "NullReferenceException: /home/user/secret.txt api_key=secret-value", false);
+			AgentExecutionStatus.Failed, "NullReferenceException: /home/user/secret.txt api_key=TEST_ONLY_API_KEY", false);
 		request.End(40, AgentExecutionStatus.Failed, "exception");
 
 		string json = JsonSerializer.Serialize(journal.Snapshot());
-		Assert.DoesNotContain("secret-value", json, StringComparison.Ordinal);
-		Assert.DoesNotContain("another-secret", json, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", json, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN", json, StringComparison.Ordinal);
 		Assert.DoesNotContain("/home/user", json, StringComparison.Ordinal);
 		Assert.DoesNotContain("C:\\Users\\Nori", json, StringComparison.Ordinal);
 		Assert.DoesNotContain("NullReferenceException", json, StringComparison.Ordinal);

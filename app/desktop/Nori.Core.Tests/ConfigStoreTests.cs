@@ -182,7 +182,7 @@ public class ConfigStoreTests : IDisposable
 		updates["batch_empty"] = new ConfigValue.Text("");
 		updates["batch_bool"] = new ConfigValue.Text("true");
 		updates["batch_json"] = new ConfigValue.Text("[1,2]");
-		updates["batch_secret_api_key"] = new ConfigValue.Text("batch-secret-value");
+		updates["batch_secret_api_key"] = new ConfigValue.Text("TEST_ONLY_BATCH_API_KEY");
 		_config.SetBatch(updates);
 
 		string[] requested = [.. updates.Keys, "missing_batch_key"];
@@ -193,7 +193,7 @@ public class ConfigStoreTests : IDisposable
 		Assert.Equal("", Assert.IsType<ConfigValue.Text>(values["batch_empty"]).Value);
 		Assert.True(Assert.IsType<ConfigValue.Boolean>(values["batch_bool"]).Value);
 		Assert.IsType<ConfigValue.Json>(values["batch_json"]);
-		Assert.Equal("batch-secret-value", values["batch_secret_api_key"].ToStorage());
+		Assert.Equal("TEST_ONLY_BATCH_API_KEY", values["batch_secret_api_key"].ToStorage());
 		Assert.StartsWith(SecretProtector.Prefix, _config.RawValue("batch_secret_api_key"), StringComparison.Ordinal);
 	}
 
@@ -203,13 +203,13 @@ public class ConfigStoreTests : IDisposable
 		_database.Locked(connection =>
 		{
 			using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
-			command.CommandText = "INSERT INTO config (key, value) VALUES ('legacy_batch_api_key', 'legacy-batch-secret'), ('broken_batch_api_key', 'nsec2:not-valid')";
+			command.CommandText = "INSERT INTO config (key, value) VALUES ('legacy_batch_api_key', 'TEST_ONLY_LEGACY_API_KEY'), ('broken_batch_api_key', 'nsec2:not-valid')";
 			command.ExecuteNonQuery();
 		});
 
 		IReadOnlyDictionary<string, ConfigValue> values = _config.GetMany(["legacy_batch_api_key", "broken_batch_api_key"]);
 
-		Assert.Equal("legacy-batch-secret", values["legacy_batch_api_key"].ToStorage());
+		Assert.Equal("TEST_ONLY_LEGACY_API_KEY", values["legacy_batch_api_key"].ToStorage());
 		Assert.StartsWith(SecretProtector.Prefix, _config.RawValue("legacy_batch_api_key"), StringComparison.Ordinal);
 		Assert.False(values.ContainsKey("broken_batch_api_key"));
 		Assert.Equal(SecretIssueCategory.CorruptCiphertext, _config.GetSecretIssue("broken_batch_api_key")?.Category);
@@ -283,7 +283,7 @@ public class ConfigStoreTests : IDisposable
 	[Fact]
 	public void 敏感APIKey自动加解密透明存取()
 	{
-		const string plainKey = "sk-test-secret-key-123456789";
+		const string plainKey = "TEST_ONLY_API_KEY_FOR_STORAGE";
 		_config.Set("llm_api_key", new ConfigValue.Text(plainKey));
 
 		// 读取时透明解密
@@ -304,7 +304,7 @@ public class ConfigStoreTests : IDisposable
 	[Fact]
 	public void 换了主密钥的密文读不出明文而不是崩掉()
 	{
-		const string plainKey = "sk-rotate-me";
+		const string plainKey = "TEST_ONLY_API_KEY_ROTATE_ME";
 		_config.Set("llm_api_key", new ConfigValue.Text(plainKey));
 		string cipher = _config.RawValue("llm_api_key");
 
@@ -320,7 +320,7 @@ public class ConfigStoreTests : IDisposable
 	[Fact]
 	public void nsec1读取后惰性迁移到nsec2()
 	{
-		string legacy = LegacySecretFormats.ProtectNsec1(Enumerable.Range(0, SecretKeyStore.KeySize).Select(index => (byte)index).ToArray(), "legacy-secret");
+		string legacy = LegacySecretFormats.ProtectNsec1(Enumerable.Range(0, SecretKeyStore.KeySize).Select(index => (byte)index).ToArray(), "TEST_ONLY_LEGACY_API_KEY");
 		_database.Locked(connection =>
 		{
 			using Microsoft.Data.Sqlite.SqliteCommand command = connection.CreateCommand();
@@ -329,7 +329,7 @@ public class ConfigStoreTests : IDisposable
 			command.ExecuteNonQuery();
 		});
 
-		Assert.Equal("legacy-secret", _config.GetStringOr("llm_api_key", ""));
+		Assert.Equal("TEST_ONLY_LEGACY_API_KEY", _config.GetStringOr("llm_api_key", ""));
 		Assert.StartsWith(SecretProtector.Prefix, _config.RawValue("llm_api_key"), StringComparison.Ordinal);
 	}
 
@@ -352,9 +352,9 @@ public class ConfigStoreTests : IDisposable
 	{
 		ConfigStore failing = new(_database, new ThrowingKeyStore());
 
-		Assert.Throws<SecretKeyStoreException>(() => failing.Set("llm_api_key", new ConfigValue.Text("must-not-leak")));
+		Assert.Throws<SecretKeyStoreException>(() => failing.Set("llm_api_key", new ConfigValue.Text("TEST_ONLY_API_KEY_MUST_NOT_LEAK")));
 		Assert.False(failing.Exists("llm_api_key"));
-		Assert.DoesNotContain("must-not-leak", failing.RawValue("llm_api_key"), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_MUST_NOT_LEAK", failing.RawValue("llm_api_key"), StringComparison.Ordinal);
 	}
 
 	[Theory]

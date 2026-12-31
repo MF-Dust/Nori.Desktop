@@ -220,7 +220,7 @@ public class EmbeddingAdapterTests
 
 		float[] vec = await adapter.GetEmbeddingAsync(
 			"https://api.siliconflow.cn/v1",
-			"sk-test",
+			"TEST_ONLY_API_KEY_TEST",
 			"BAAI/bge-m3",
 			"测试输入文本");
 
@@ -254,7 +254,7 @@ public class EmbeddingAdapterTests
 
 		await adapter.GetEmbeddingAsync(
 			"https://api.openai.com/v1",
-			"sk-test",
+			"TEST_ONLY_API_KEY_TEST",
 			"text-embedding-3-small",
 			"测试输入文本",
 			dimensions: 512);
@@ -265,7 +265,7 @@ public class EmbeddingAdapterTests
 		// 不指定维数时请求体不应携带该字段, 避免不支持的端点报错
 		await adapter.GetEmbeddingAsync(
 			"https://api.openai.com/v1",
-			"sk-test",
+			"TEST_ONLY_API_KEY_TEST",
 			"text-embedding-3-small",
 			"测试输入文本");
 

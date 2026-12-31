@@ -82,12 +82,12 @@ public partial class BridgeCommandsTests
 	[Fact]
 	public void 快照不回传密钥()
 	{
-		_config.Set("llm_api_key", new ConfigValue.Text("sk-super-secret"));
+		_config.Set("llm_api_key", new ConfigValue.Text("TEST_ONLY_API_KEY_SUPER_SECRET"));
 
 		string json = JsonSerializer.Serialize(_runtime.BuildSnapshot());
 
 		Assert.Contains("\"hasApiKey\":true", json, StringComparison.Ordinal);
 		Assert.Contains("\"aiInteraction\":false", json, StringComparison.Ordinal);
-		Assert.DoesNotContain("sk-super-secret", json, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_SUPER_SECRET", json, StringComparison.Ordinal);
 	}
 }

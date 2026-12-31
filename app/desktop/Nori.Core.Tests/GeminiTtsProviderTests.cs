@@ -22,7 +22,7 @@ public class GeminiTtsProviderTests : IDisposable
         _config.InitDefaults("0.1.0");
         _config.Set("tts_provider", new ConfigValue.Text("gemini"));
         _config.Set("tts_base_url", new ConfigValue.Text("https://relay.example/v1beta"));
-        _config.Set("tts_api_key", new ConfigValue.Text("secret"));
+        _config.Set("tts_api_key", new ConfigValue.Text("TEST_ONLY_GEMINI_API_KEY"));
         _config.Set("tts_model", new ConfigValue.Text("gemini-3.1-flash-tts-preview"));
     }
 
@@ -40,7 +40,7 @@ public class GeminiTtsProviderTests : IDisposable
         EncodedAudio audio = await provider.SynthesizeAsync("你好", new TtsSynthesizeOptions {Voice = "Kore"}, CancellationToken.None);
 
         Assert.Equal(new Uri("https://relay.example/v1beta/models/gemini-3.1-flash-tts-preview:generateContent"), handler.LastUri);
-        Assert.Equal("secret", apiKey);
+        Assert.Equal("TEST_ONLY_GEMINI_API_KEY", apiKey);
         Assert.Equal("audio/wav", audio.Mime);
 		PcmAudio decoded = WaveDecoder.Decode(audio.Bytes);
 		Assert.Equal(24000, decoded.SampleRate);

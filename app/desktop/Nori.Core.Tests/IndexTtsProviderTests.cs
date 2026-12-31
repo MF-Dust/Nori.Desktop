@@ -23,7 +23,7 @@ public class IndexTtsProviderTests : IDisposable
 		_config = new ConfigStore(_database);
 		_config.InitDefaults("0.1.0");
 		_config.Set("tts_provider", new ConfigValue.Text("indextts"));
-		_config.Set("tts_api_key", new ConfigValue.Text("test-secret"));
+		_config.Set("tts_api_key", new ConfigValue.Text("TEST_ONLY_TTS_API_KEY"));
 	}
 
 	[Fact]
@@ -40,7 +40,7 @@ public class IndexTtsProviderTests : IDisposable
 
 		Assert.Equal(new Uri("https://api.modelverse.cn/v1/audio/speech"), handler.LastUri);
 		Assert.Equal("Bearer", handler.AuthorizationScheme);
-		Assert.Equal("test-secret", handler.AuthorizationParameter);
+		Assert.Equal("TEST_ONLY_TTS_API_KEY", handler.AuthorizationParameter);
 		Assert.Equal("audio/wav", audio.Mime);
 		Assert.True(WaveDecoder.IsWave(audio.Bytes));
 

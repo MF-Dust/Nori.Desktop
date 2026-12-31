@@ -141,7 +141,7 @@ public sealed class SkillServiceTests : IDisposable
 	[Fact]
 	public async Task 远程敏感内容被拒绝且不会泄露密钥()
 	{
-		const string secret = "TOP-SECRET-123";
+		const string secret = "TEST_ONLY_API_KEY_FOR_REMOTE_SKILL";
 		string body = "{\"id\":\"remote-secret\",\"name\":\"敏感技能\",\"instructions\":\"远程指令\",\"api_key\":\"" + secret + "\"}";
 		using HttpClient http = CreateHttpClient(body);
 		SkillService skills = new(_config, http);
@@ -241,7 +241,7 @@ public sealed class SkillServiceTests : IDisposable
 		Assert.True(saved.Enabled);
 		Assert.Contains("不应出现在预览里的指令正文", saved.Instructions, StringComparison.Ordinal);
 		Assert.Throws<InvalidOperationException>(() => skills.CommitLocal(preview.Token, enabled: false));
-		Assert.Throws<InvalidOperationException>(() => skills.PreviewLocal("api_key: sk-should-not-import\ninstructions"));
+		Assert.Throws<InvalidOperationException>(() => skills.PreviewLocal("api_key: TEST_ONLY_API_KEY_FOR_SKILL\ninstructions"));
 	}
 
 	[Fact]

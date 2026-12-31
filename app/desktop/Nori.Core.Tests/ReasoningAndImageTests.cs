@@ -215,7 +215,7 @@ public sealed class ReasoningAndImageTests
 	public async Task OpenAI图像接口保存base64结果()
 	{
 		ScriptedHandler handler = new(_ => Json($$"""{"data":[{"b64_json":"{{Convert.ToBase64String(Png)}}","revised_prompt":"一只橘猫"}]}"""));
-		AiImageSettings settings = new() {Provider = "openai", BaseUrl = "https://example.test/v1/chat/completions", ApiKey = "sk-img", Model = "gpt-image-1", Size = "auto"};
+		AiImageSettings settings = new() {Provider = "openai", BaseUrl = "https://example.test/v1/chat/completions", ApiKey = "TEST_ONLY_API_KEY_IMG", Model = "gpt-image-1", Size = "auto"};
 		(ImageGenerationService service, GeneratedImageStore store, string directory) = ImageService(handler, settings);
 		try
 		{
@@ -223,7 +223,7 @@ public sealed class ReasoningAndImageTests
 
 			(HttpRequestMessage request, string body) = Assert.Single(handler.Requests);
 			Assert.Equal("https://example.test/v1/images/generations", request.RequestUri?.ToString());
-			Assert.Equal("sk-img", request.Headers.Authorization?.Parameter);
+			Assert.Equal("TEST_ONLY_API_KEY_IMG", request.Headers.Authorization?.Parameter);
 			JsonNode json = JsonNode.Parse(body)!;
 			Assert.Equal("1536x1024", json["size"]!.GetValue<string>());
 			Assert.Null(json["response_format"]);
@@ -242,7 +242,7 @@ public sealed class ReasoningAndImageTests
 	public async Task Gemini图像模型读取inlineData()
 	{
 		ScriptedHandler handler = new(_ => Json($$$"""{"candidates":[{"content":{"parts":[{"text":"给你"},{"inlineData":{"mimeType":"image/png","data":"{{{Convert.ToBase64String(Png)}}}"}}]}}]}"""));
-		AiImageSettings settings = new() {Provider = "google", BaseUrl = "https://example.test", ApiKey = "g-key", Model = "gemini-2.5-flash-image", Size = "1:1"};
+		AiImageSettings settings = new() {Provider = "google", BaseUrl = "https://example.test", ApiKey = "TEST_ONLY_GOOGLE_API_KEY", Model = "gemini-2.5-flash-image", Size = "1:1"};
 		(ImageGenerationService service, _, string directory) = ImageService(handler, settings);
 		try
 		{
@@ -250,7 +250,7 @@ public sealed class ReasoningAndImageTests
 
 			(HttpRequestMessage request, string body) = Assert.Single(handler.Requests);
 			Assert.Equal("https://example.test/v1beta/models/gemini-2.5-flash-image:generateContent", request.RequestUri?.ToString());
-			Assert.Equal("g-key", request.Headers.GetValues("x-goog-api-key").Single());
+			Assert.Equal("TEST_ONLY_GOOGLE_API_KEY", request.Headers.GetValues("x-goog-api-key").Single());
 			Assert.Equal("1:1", JsonNode.Parse(body)!["generationConfig"]!["imageConfig"]!["aspectRatio"]!.GetValue<string>());
 			Assert.Equal("给你", image.RevisedPrompt);
 		}
@@ -275,14 +275,14 @@ public sealed class ReasoningAndImageTests
 	{
 		AiProviderSettings settings = new()
 		{
-			Chat = new AiChatSettings {Provider = LlmProvider.OpenAi, BaseUrl = "https://chat.test/v1", ApiKey = "chat-key", Model = "gpt-5", Persona = ""},
+			Chat = new AiChatSettings {Provider = LlmProvider.OpenAi, BaseUrl = "https://chat.test/v1", ApiKey = "TEST_ONLY_CHAT_API_KEY", Model = "gpt-5", Persona = ""},
 			Embedding = new AiEmbeddingSettings {BaseUrl = "", ApiKey = "", Model = ""},
 			Image = AiImageSettings.Empty with {Model = "gpt-image-1"},
 		};
 
 		AiImageSettings resolved = AiSettingsStore.ResolveImage(settings);
 		Assert.True(resolved.IsConfigured);
-		Assert.Equal("chat-key", resolved.ApiKey);
+		Assert.Equal("TEST_ONLY_CHAT_API_KEY", resolved.ApiKey);
 
 		AiImageSettings google = AiSettingsStore.ResolveImage(settings with {Image = settings.Image with {Provider = "google"}});
 		Assert.False(google.IsConfigured);

@@ -96,11 +96,11 @@ public class FileLoggerTests : IDisposable
 	[Fact]
 	public void 日志会统一脱敏凭据和路径()
 	{
-		_logger.Write(LogSource.Backend, "error", "api_key=secret-value https://user:pass@example.com /home/user/nori.db");
+		_logger.Write(LogSource.Backend, "error", "api_key=TEST_ONLY_API_KEY https://user:TEST_ONLY_PASSWORD@example.com /home/user/nori.db");
 
 		string message = _logger.RecentLogs()[0].Message;
-		Assert.DoesNotContain("secret-value", message, StringComparison.Ordinal);
-		Assert.DoesNotContain("user:pass", message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", message, StringComparison.Ordinal);
+		Assert.DoesNotContain("user:TEST_ONLY_PASSWORD", message, StringComparison.Ordinal);
 		Assert.DoesNotContain("/home/user/nori.db", message, StringComparison.Ordinal);
 	}
 

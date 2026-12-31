@@ -29,7 +29,7 @@ public sealed class DiagnosticExporterTests : IDisposable
 		Directory.CreateDirectory(_directory);
 		string logDirectory = Path.Combine(_directory, "logs");
 		using FileLogger logger = new(logDirectory);
-		logger.Write(LogSource.Backend, "error", "api_key=secret-value /home/user/private.db");
+		logger.Write(LogSource.Backend, "error", "api_key=TEST_ONLY_API_KEY /home/user/private.db");
 		string target = Path.Combine(_directory, "diagnostics.zip");
 
 		DiagnosticExporter.Result result = DiagnosticExporter.Export(target, logger, null, new AppStoragePaths(_directory), safeMode: true);
@@ -42,7 +42,7 @@ public sealed class DiagnosticExporterTests : IDisposable
 			["agent-execution.json", "agent-trace.json", "diagnostics.json", "manifest.json", "README.txt", "recent-logs.json", "runtime.json"],
 			names);
 		string logs = ReadEntry(archive, "recent-logs.json");
-		Assert.DoesNotContain("secret-value", logs, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", logs, StringComparison.Ordinal);
 		Assert.DoesNotContain("/home/user/private.db", logs, StringComparison.Ordinal);
 		Assert.Contains("safe_mode", ReadEntry(archive, "diagnostics.json"), StringComparison.Ordinal);
 
@@ -58,7 +58,7 @@ public sealed class DiagnosticExporterTests : IDisposable
 
 		string archiveText = string.Join("\n", archive.Entries.Select(entry => ReadEntry(archive, entry.FullName)));
 		Assert.DoesNotContain("nori.db", archiveText, StringComparison.Ordinal);
-		Assert.DoesNotContain("secret-value", archiveText, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", archiveText, StringComparison.Ordinal);
 		Assert.DoesNotContain("/home/user/private.db", archiveText, StringComparison.Ordinal);
 		Assert.DoesNotContain(new AppStoragePaths(Environment.CurrentDirectory).DataRoot, archiveText, StringComparison.Ordinal);
 	}

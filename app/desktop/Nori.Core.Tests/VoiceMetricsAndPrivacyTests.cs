@@ -13,7 +13,7 @@ namespace Nori.Core.Tests;
 
 public sealed class VoiceMetricsAndPrivacyTests
 {
-	private const string ApiKey = "sk-proj-G4nKfC27KJr4q1Vb6Yz9sUa3";
+	private const string ApiKey = "TEST_ONLY_API_KEY";
 	private const string Transcript = "a private sentence from the recognizer";
 	private const string Echo = $"api_key={ApiKey}; {Transcript}";
 

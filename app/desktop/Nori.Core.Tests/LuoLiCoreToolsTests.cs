@@ -36,7 +36,7 @@ public sealed class LuoLiCoreToolsTests : IDisposable
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyEnabled, new ConfigValue.Boolean(enabled));
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("http://127.0.0.1:3000"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("sk-test"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_TEST"));
 		if (sessionId.Length > 0) _config.Set(LuoLiCoreSettingsStore.KeySessionId, new ConfigValue.Text(sessionId));
 	}
 

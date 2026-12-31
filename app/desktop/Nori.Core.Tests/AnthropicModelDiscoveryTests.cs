@@ -31,7 +31,7 @@ public sealed class AnthropicModelDiscoveryTests
 		AnthropicAdapter adapter = new(client);
 
 		ChatException exception = await Assert.ThrowsAsync<ChatException>(() =>
-			adapter.FetchModelsAsync("not-a-valid-url", "secret"));
+			adapter.FetchModelsAsync("not-a-valid-url", "TEST_ONLY_API_KEY"));
 
 		Assert.Contains("Base URL 格式无效", exception.Message, StringComparison.Ordinal);
 	}

@@ -80,7 +80,7 @@ public partial class BridgeCommandsTests
 		Assert.False(exported.TryGetProperty("embedding", out _));
 		Assert.False(exported.TryGetProperty("status", out _));
 
-		const string secret = "bridge-secret-must-not-leak";
+		const string secret = "TEST_ONLY_SECRET_MUST_NOT_LEAK";
 		object? invalidObject = await commands.InvokeAsync(main, "memory_import_preview", Args(new
 		{
 			fileContent = $"{{\"version\":\"nori-memory-v1\",\"memories\":[{{\"content\":\"安全\",\"kind\":\"general\",\"embedding\":\"{secret}\"}}]}}",

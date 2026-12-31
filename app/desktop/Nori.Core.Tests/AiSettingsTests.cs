@@ -25,7 +25,7 @@ public sealed class AiSettingsTests : IDisposable
 	public void Embedding不会从聊天配置回退()
 	{
 		_config.Set(AiSettingsStore.KeyLlmBaseUrl, new ConfigValue.Text("https://chat.example/v1"));
-		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("chat-secret"));
+		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("TEST_ONLY_CHAT_API_KEY"));
 		_config.Set(AiSettingsStore.KeyLlmModel, new ConfigValue.Text("chat-model"));
 
 		AiProviderSettings settings = _settings.Read();
@@ -57,19 +57,19 @@ public sealed class AiSettingsTests : IDisposable
 	{
 		_settings.UpdateChat(new AiChatSettingsPatch(
 			BaseUrl: "https://chat.example/v1",
-			ApiKey: "chat-secret",
+			ApiKey: "TEST_ONLY_CHAT_API_KEY",
 			Model: "chat-model",
 			ApiKeySpecified: true));
 		_settings.UpdateEmbedding(new AiEmbeddingSettingsPatch(
 			BaseUrl: "https://embed.example/v1",
-			ApiKey: "embedding-secret",
+			ApiKey: "TEST_ONLY_EMBEDDING_API_KEY",
 			Model: "embed-model",
 			ApiKeySpecified: true));
 
 		AiProviderSettings settings = _settings.Read();
 
-		Assert.Equal("chat-secret", settings.Chat.ApiKey);
-		Assert.Equal("embedding-secret", settings.Embedding.ApiKey);
+		Assert.Equal("TEST_ONLY_CHAT_API_KEY", settings.Chat.ApiKey);
+		Assert.Equal("TEST_ONLY_EMBEDDING_API_KEY", settings.Embedding.ApiKey);
 		Assert.StartsWith(SecretProtector.Prefix, _config.RawValue(AiSettingsStore.KeyEmbeddingApiKey), StringComparison.Ordinal);
 		Assert.StartsWith(SecretProtector.Prefix, _config.RawValue(AiSettingsStore.KeyLlmApiKey), StringComparison.Ordinal);
 	}
@@ -79,26 +79,26 @@ public sealed class AiSettingsTests : IDisposable
 	{
 		_settings.UpdateChat(new AiChatSettingsPatch(
 			BaseUrl: "https://chat.example/v1",
-			ApiKey: "chat-secret-value",
+			ApiKey: "TEST_ONLY_CHAT_API_KEY_VALUE",
 			Model: "chat-model",
 			ApiKeySpecified: true));
 		_settings.UpdateEmbedding(new AiEmbeddingSettingsPatch(
 			BaseUrl: "https://embed.example/v1",
-			ApiKey: "embedding-secret-value",
+			ApiKey: "TEST_ONLY_EMBEDDING_API_KEY_VALUE",
 			Model: "embed-model",
 			ApiKeySpecified: true));
 
 		AiProviderSettings settings = _settings.Read();
 
-		Assert.Equal("chat-secret-value", settings.Chat.ApiKey);
-		Assert.Equal("embedding-secret-value", settings.Embedding.ApiKey);
+		Assert.Equal("TEST_ONLY_CHAT_API_KEY_VALUE", settings.Chat.ApiKey);
+		Assert.Equal("TEST_ONLY_EMBEDDING_API_KEY_VALUE", settings.Embedding.ApiKey);
 
 		string chatSnapshot = JsonSerializer.Serialize(AiChatSettingsSnapshot.From(settings.Chat));
 		string embeddingSnapshot = JsonSerializer.Serialize(AiEmbeddingSettingsSnapshot.From(settings.Embedding));
 		Assert.Contains("\"hasApiKey\":true", chatSnapshot, StringComparison.Ordinal);
 		Assert.Contains("\"hasApiKey\":true", embeddingSnapshot, StringComparison.Ordinal);
-		Assert.DoesNotContain("chat-secret-value", chatSnapshot, StringComparison.Ordinal);
-		Assert.DoesNotContain("embedding-secret-value", embeddingSnapshot, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_CHAT_API_KEY_VALUE", chatSnapshot, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_EMBEDDING_API_KEY_VALUE", embeddingSnapshot, StringComparison.Ordinal);
 	}
 
 	public void Dispose()

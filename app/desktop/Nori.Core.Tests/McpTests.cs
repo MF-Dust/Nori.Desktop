@@ -71,7 +71,7 @@ public class McpTests : IDisposable
 			Id = "secret-server",
 			Name = "Secret Server",
 			Command = "server",
-			Env = new Dictionary<string, string> { ["API_TOKEN"] = "do-not-return" },
+			Env = new Dictionary<string, string> { ["API_TOKEN"] = "TEST_ONLY_TOKEN_DO_NOT_RETURN" },
 			Enabled = false,
 			AutoConnect = false,
 		};
@@ -80,12 +80,12 @@ public class McpTests : IDisposable
 
 		string metadata = _configStore.RawValue(McpManager.KeyMcpServers);
 		string secret = _configStore.RawValue(McpEnvironmentStore.KeyFor(config.Id));
-		Assert.DoesNotContain("do-not-return", metadata, StringComparison.Ordinal);
-		Assert.DoesNotContain("do-not-return", secret, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_DO_NOT_RETURN", metadata, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_DO_NOT_RETURN", secret, StringComparison.Ordinal);
 		Assert.StartsWith(SecretProtector.Prefix, secret, StringComparison.Ordinal);
 
 		string status = JsonSerializer.Serialize((await manager.GetServersAsync())[0]);
-		Assert.DoesNotContain("do-not-return", status, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_DO_NOT_RETURN", status, StringComparison.Ordinal);
 		Assert.Contains("hasEnvironment", status, StringComparison.Ordinal);
 
 		await manager.SaveServerAsync(config with {Name = "Renamed", Env = null});
@@ -98,14 +98,14 @@ public class McpTests : IDisposable
 	[Fact]
 	public async Task 旧MCP明文环境变量会迁移到独立密文()
 	{
-		JsonNode legacy = JsonNode.Parse("[{\"id\":\"legacy-server\",\"name\":\"Legacy\",\"command\":\"server\",\"env\":{\"TOKEN\":\"legacy-secret\"},\"enabled\":false,\"autoConnect\":false}]")!;
+		JsonNode legacy = JsonNode.Parse("[{\"id\":\"legacy-server\",\"name\":\"Legacy\",\"command\":\"server\",\"env\":{\"TOKEN\":\"TEST_ONLY_LEGACY_TOKEN\"},\"enabled\":false,\"autoConnect\":false}]")!;
 		_configStore.Set(McpManager.KeyMcpServers, new ConfigValue.Json(legacy));
 		using HttpClient httpClient = new();
 		await using McpManager manager = new(httpClient, _configStore);
 
 		await manager.GetServersAsync();
 
-		Assert.DoesNotContain("legacy-secret", _configStore.RawValue(McpManager.KeyMcpServers), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_LEGACY_TOKEN", _configStore.RawValue(McpManager.KeyMcpServers), StringComparison.Ordinal);
 		Assert.StartsWith(SecretProtector.Prefix, _configStore.RawValue(McpEnvironmentStore.KeyFor("legacy-server")), StringComparison.Ordinal);
 	}
 
@@ -115,13 +115,13 @@ public class McpTests : IDisposable
 		using HttpClient httpClient = new();
 		await using McpManager manager = new(httpClient, _configStore);
 		const string document = """
-			{"mcpServers":{"demo":{"type":"http","url":"https://example.com/mcp","env":{"API_TOKEN":"do-not-return"},"headers":{"Authorization":"Bearer secret-header"}}}}
+			{"mcpServers":{"demo":{"type":"http","url":"https://example.com/mcp","env":{"API_TOKEN":"TEST_ONLY_TOKEN_DO_NOT_RETURN"},"headers":{"Authorization":"Bearer TEST_ONLY_TOKEN_HEADER"}}}}
 			""";
 
 		McpImportPreview preview = manager.PreviewImport(document);
 		string previewJson = JsonSerializer.Serialize(preview);
-		Assert.DoesNotContain("do-not-return", previewJson, StringComparison.Ordinal);
-		Assert.DoesNotContain("secret-header", previewJson, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_DO_NOT_RETURN", previewJson, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_HEADER", previewJson, StringComparison.Ordinal);
 		Assert.Contains("API_TOKEN", previewJson, StringComparison.Ordinal);
 		Assert.Contains("Authorization", previewJson, StringComparison.Ordinal);
 		McpImportServerPreview server = Assert.Single(preview.Servers);
@@ -137,9 +137,9 @@ public class McpTests : IDisposable
 		Assert.Null(stored.Env);
 		Assert.Null(stored.Headers);
 		string metadata = _configStore.RawValue(McpManager.KeyMcpServers);
-		Assert.DoesNotContain("do-not-return", metadata, StringComparison.Ordinal);
-		Assert.DoesNotContain("secret-header", metadata, StringComparison.Ordinal);
-		Assert.DoesNotContain("secret-header", _configStore.RawValue(McpHeaderStore.KeyFor(stored.Id)), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_DO_NOT_RETURN", metadata, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_HEADER", metadata, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN_HEADER", _configStore.RawValue(McpHeaderStore.KeyFor(stored.Id)), StringComparison.Ordinal);
 		Assert.StartsWith(SecretProtector.Prefix, _configStore.RawValue(McpHeaderStore.KeyFor(stored.Id)), StringComparison.Ordinal);
 		await Assert.ThrowsAsync<InvalidOperationException>(() => manager.CommitImportAsync(preview.Token));
 	}
@@ -168,10 +168,10 @@ public class McpTests : IDisposable
 			Name = "HTTP",
 			Transport = McpTransportType.Http,
 			Url = "https://example.com/mcp",
-			Headers = new Dictionary<string, string> {["Authorization"] = "Bearer x"},
+			Headers = new Dictionary<string, string> {["Authorization"] = "Bearer TEST_ONLY_TOKEN"},
 		});
 		Assert.Equal(McpTransportType.Http, valid.Transport);
-		Assert.Equal("Bearer x", valid.Headers?["Authorization"]);
+		Assert.Equal("Bearer TEST_ONLY_TOKEN", valid.Headers?["Authorization"]);
 
 		McpServerConfig sse = Assert.Single(McpConfigImporter.Parse("""
 			{"name":"legacy","type":"sse","url":"https://example.com/sse"}
@@ -203,8 +203,8 @@ public class McpTests : IDisposable
 			Name = "Headers",
 			Transport = McpTransportType.Http,
 			Url = "https://example.com/mcp",
-			Env = new Dictionary<string, string> {["API_TOKEN"] = "do-not-return"},
-			Headers = new Dictionary<string, string> {["Authorization"] = "Bearer secret-header"},
+			Env = new Dictionary<string, string> {["API_TOKEN"] = "TEST_ONLY_TOKEN_DO_NOT_RETURN"},
+			Headers = new Dictionary<string, string> {["Authorization"] = "Bearer TEST_ONLY_TOKEN_HEADER"},
 			Enabled = false,
 			AutoConnect = false,
 		});
@@ -215,8 +215,8 @@ public class McpTests : IDisposable
 			Transport = McpTransportType.Http,
 			Url = "https://example.com/mcp",
 		});
-		Assert.Equal("do-not-return", reused.Env?["API_TOKEN"]);
-		Assert.Equal("Bearer secret-header", reused.Headers?["Authorization"]);
+		Assert.Equal("TEST_ONLY_TOKEN_DO_NOT_RETURN", reused.Env?["API_TOKEN"]);
+		Assert.Equal("Bearer TEST_ONLY_TOKEN_HEADER", reused.Headers?["Authorization"]);
 		McpServerConfig cleared = manager.ApplyStoredSecrets(reused with
 		{
 			Env = new Dictionary<string, string>(),

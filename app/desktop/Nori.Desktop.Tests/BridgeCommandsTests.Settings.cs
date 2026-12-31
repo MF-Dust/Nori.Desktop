@@ -180,10 +180,10 @@ public partial class BridgeCommandsTests
 		await commands.InvokeAsync(new FakeBridgeSource("first-run"), "settings_update_ai_providers", Args(new
 		{
 			baseUrl = "https://api.example.com/v1",
-			apiKey = "sk-new", // nosemgrep
+			apiKey = "TEST_ONLY_API_KEY_NEW", // nosemgrep
 			model = "gpt-x",
 		}));
-		Assert.Equal("sk-new", _config.GetStringOr("llm_api_key", ""));
+		Assert.Equal("TEST_ONLY_API_KEY_NEW", _config.GetStringOr("llm_api_key", ""));
 
 		// 显式空串清除密钥
 		await commands.InvokeAsync(new FakeBridgeSource("main"), "settings_update_ai_providers", Args(new {apiKey = ""})); // nosemgrep
@@ -218,7 +218,7 @@ public partial class BridgeCommandsTests
 		{
 			chat = new {reasoning = "high"},
 			context = new {limit = "64k", compaction = false},
-			image = new {provider = "google", model = "gemini-2.5-flash-image", apiKey = "img-secret", size = "16:9"}, // nosemgrep
+			image = new {provider = "google", model = "gemini-2.5-flash-image", apiKey = "TEST_ONLY_IMAGE_API_KEY", size = "16:9"}, // nosemgrep
 		}));
 
 		AiProviderSettings settings = _services.AiSettings.Read();
@@ -226,7 +226,7 @@ public partial class BridgeCommandsTests
 		Assert.Equal("64000", _config.GetStringOr(Nori.Core.Agent.ContextWindowPlanner.KeyContextLimit, ""));
 		Assert.False(_config.GetBoolOr(Nori.Core.Agent.ConversationCompactor.KeyEnabled, true));
 		Assert.Equal("google", settings.Image.Provider);
-		Assert.Equal("img-secret", settings.Image.ApiKey);
+		Assert.Equal("TEST_ONLY_IMAGE_API_KEY", settings.Image.ApiKey);
 		Assert.Equal("16:9", settings.Image.Size);
 
 		await commands.InvokeAsync(new FakeBridgeSource(WindowLabels.Main), "settings_update_ai_providers", Args(new {context = new {limit = "auto"}}));
@@ -242,7 +242,7 @@ public partial class BridgeCommandsTests
 		await commands.InvokeAsync(new FakeBridgeSource(WindowLabels.Main), "settings_update_ai_providers", Args(new
 		{
 			baseUrl = "https://chat.example/v1",
-			apiKey = "chat-secret", // nosemgrep
+			apiKey = "TEST_ONLY_CHAT_API_KEY", // nosemgrep
 			model = "chat-model",
 			embedding = new
 			{
@@ -254,7 +254,7 @@ public partial class BridgeCommandsTests
 
 		AiProviderSettings settings = _services.AiSettings.Read();
 		Assert.Equal("https://chat.example/v1", settings.Chat.BaseUrl);
-		Assert.Equal("chat-secret", settings.Chat.ApiKey);
+		Assert.Equal("TEST_ONLY_CHAT_API_KEY", settings.Chat.ApiKey);
 		Assert.Equal("http://localhost:11434/v1", settings.Embedding.BaseUrl);
 		Assert.Equal("local-embedding", settings.Embedding.Model);
 		Assert.Empty(settings.Embedding.ApiKey);

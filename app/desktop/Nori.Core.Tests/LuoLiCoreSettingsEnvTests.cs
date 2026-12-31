@@ -42,19 +42,19 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	{
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read();
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read();
 
 		// 迁移期没有界面可点，还要求单独设一个开关只会让人以为没生效。
 		Assert.True(settings.IsActive);
 		Assert.Equal("http://127.0.0.1:3000", settings.BaseUrl);
-		Assert.Equal("sk-env", settings.ApiKey);
+		Assert.Equal("TEST_ONLY_API_KEY_ENV", settings.ApiKey);
 	}
 
 	[Fact]
 	public void 只给一半不算启用()
 	{
 		Assert.False(Store((LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000")).Read().IsActive);
-		Assert.False(Store((LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read().IsActive);
+		Assert.False(Store((LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read().IsActive);
 	}
 
 	[Fact]
@@ -63,7 +63,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvEnabled, "0"),
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read();
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read();
 
 		Assert.False(settings.IsActive);
 		// 关掉的只是开关，地址密钥仍然读得到 —— 打开就能用，不用重填。
@@ -74,14 +74,14 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	public void 配置优先于环境变量()
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("http://127.0.0.1:4000"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("sk-config"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_CONFIG"));
 
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read();
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read();
 
 		Assert.Equal("http://127.0.0.1:4000", settings.BaseUrl);
-		Assert.Equal("sk-config", settings.ApiKey);
+		Assert.Equal("TEST_ONLY_API_KEY_CONFIG", settings.ApiKey);
 	}
 
 	/// <summary>配置里显式关掉，环境变量不该把它顶回开。</summary>
@@ -93,7 +93,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvEnabled, "1"),
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read();
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read();
 
 		Assert.False(settings.IsActive);
 	}
@@ -103,7 +103,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	{
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env"),
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV"),
 			(LuoLiCoreSettingsStore.EnvSessionId, "sess_env"),
 			(LuoLiCoreSettingsStore.EnvModelAlias, "fast")).Read();
 
@@ -117,7 +117,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	{
 		LuoLiCoreSettingsStore store = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env"),
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV"),
 			(LuoLiCoreSettingsStore.EnvSessionId, "sess_env"));
 
 		store.SaveSessionId("sess_saved");
@@ -130,7 +130,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	{
 		LuoLiCoreSettings settings = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000/"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env")).Read();
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV")).Read();
 
 		Assert.Equal("http://127.0.0.1:3000", settings.BaseUrl);
 	}
@@ -142,13 +142,13 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	/// 起来像「服务端坏了」，不像「你改了配置」；换了密钥也必须作废，避免复用不再匹配的会话。
 	/// </summary>
 	[Theory]
-	[InlineData("http://127.0.0.1:4000", "sk-env")]
-	[InlineData("http://127.0.0.1:3000", "sk-new")]
+	[InlineData("http://127.0.0.1:4000", "TEST_ONLY_API_KEY_ENV")]
+	[InlineData("http://127.0.0.1:3000", "TEST_ONLY_API_KEY_NEW")]
 	public void 地址或密钥变化时旧会话作废(string baseUrl, string apiKey)
 	{
 		LuoLiCoreSettingsStore first = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env"));
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV"));
 		first.SaveSessionId("sess_old");
 		Assert.Equal("sess_old", first.Read().SessionId);
 
@@ -165,7 +165,7 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 		(string, string)[] env =
 		[
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-env"),
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_ENV"),
 		];
 		Store(env).SaveSessionId("sess_old");
 
@@ -178,12 +178,12 @@ public sealed class LuoLiCoreSettingsEnvTests : IDisposable
 	{
 		LuoLiCoreSettingsStore store = Store(
 			(LuoLiCoreSettingsStore.EnvBaseUrl, "http://127.0.0.1:3000"),
-			(LuoLiCoreSettingsStore.EnvApiKey, "sk-super-secret"));
+			(LuoLiCoreSettingsStore.EnvApiKey, "TEST_ONLY_API_KEY_SUPER_SECRET"));
 		store.SaveSessionId("sess_old");
 
 		string stored = _config.GetStringOr(LuoLiCoreSettingsStore.KeySessionOwner, "");
 
-		Assert.DoesNotContain("sk-super-secret", stored, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_SUPER_SECRET", stored, StringComparison.Ordinal);
 		Assert.DoesNotContain("127.0.0.1", stored, StringComparison.Ordinal);
 		Assert.Equal(64, stored.Length);
 	}

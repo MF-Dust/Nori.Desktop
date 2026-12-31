@@ -24,7 +24,7 @@ public class MiniMaxTtsProviderTests : IDisposable
 		_config.InitDefaults("0.1.0");
 		_config.Set("tts_provider", new ConfigValue.Text("minimax"));
 		_config.Set("tts_base_url", new ConfigValue.Text("https://api.minimaxi.com/v1"));
-		_config.Set("tts_api_key", new ConfigValue.Text("test-secret"));
+		_config.Set("tts_api_key", new ConfigValue.Text("TEST_ONLY_TTS_API_KEY"));
 	}
 
 	[Fact]
@@ -42,7 +42,7 @@ public class MiniMaxTtsProviderTests : IDisposable
 
 		Assert.Equal(new Uri("https://api.minimaxi.com/v1/t2a_v2"), handler.LastUri);
 		Assert.Equal("Bearer", handler.AuthorizationScheme);
-		Assert.Equal("test-secret", handler.AuthorizationParameter);
+		Assert.Equal("TEST_ONLY_TTS_API_KEY", handler.AuthorizationParameter);
 		Assert.Equal("audio/wav", audio.Mime);
 		Assert.Equal(wave, audio.Bytes);
 		PcmAudio decoded = WaveDecoder.Decode(audio.Bytes);

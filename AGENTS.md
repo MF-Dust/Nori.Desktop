@@ -184,6 +184,8 @@ publish.bat
   - `Nori.PluginRuntime.Tests`: Plugin ALC loading, isolation, manifest validation, package safety.
   - `Nori.AppLauncher.Tests`: Deployment slot selection and manifest parsing.
 
+- 测试夹具和文档示例不得使用真实凭据；API Key、令牌和密码使用 `TEST_ONLY_API_KEY`、`TEST_ONLY_TOKEN`、`TEST_ONLY_PASSWORD` 等明确的占位符。仅在测试必须匹配供应商格式时保留必要前缀，并标注为合成测试数据。不要将占位符当作可用凭据发往真实服务。
+
 ### Critical Automated Checks
 - **Native Design Token Synchronization (`native-tokens-sync.test.ts`)**: Verifies generated Avalonia colors, brushes, and measures match `tokens.ts`.
 - **Native Contrast Ratios (`contrast.test.ts`)**: Validates text/background contrast for the native palette (≥4.5:1 for body text).

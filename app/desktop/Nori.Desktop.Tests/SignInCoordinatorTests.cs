@@ -69,7 +69,7 @@ public sealed class SignInCoordinatorTests : IDisposable
 		"""[{"key":"tos","title":"服务条款","version":"1.1","sha256":"aaa"},{"key":"cloud-privacy","title":"隐私政策","version":"1.1","sha256":"bbb"}]""";
 
 	private const string SuccessJson =
-		"""{"ok":true,"user":{"email":"a@b.com","name":"甲"},"session":{"token":"tok-123","expiresAt":"2027-01-01T00:00:00.000Z"}}""";
+		"""{"ok":true,"user":{"email":"a@b.com","name":"甲"},"session":{"token":"TEST_ONLY_TOKEN","expiresAt":"2027-01-01T00:00:00.000Z"}}""";
 
 	private (SignInCoordinator Coordinator, AccountSession Session) Build(
 		FakeHandler handler, Func<ConsentRequest, Task<bool>> consent)
@@ -84,7 +84,7 @@ public sealed class SignInCoordinatorTests : IDisposable
 		Method = method,
 		Phase = SignInPhase.Idle,
 		Email = "a@b.com",
-		Password = "password1234",
+		Password = "TEST_ONLY_PASSWORD",
 		Code = code,
 		CodeSent = codeSent,
 		ResendSeconds = 0,
@@ -150,7 +150,7 @@ public sealed class SignInCoordinatorTests : IDisposable
 		Assert.Equal("bbb", accept.GetProperty("cloud-privacy").GetString());
 
 		// 登录成功要落盘，否则重启之后又得登一次。
-		Assert.Equal("tok-123", session.Current?.Token);
+		Assert.Equal("TEST_ONLY_TOKEN", session.Current?.Token);
 	}
 
 	/// <summary>不同意就是一次普通失败：登录本来就是可选项，不该变成关不掉的窗口。</summary>

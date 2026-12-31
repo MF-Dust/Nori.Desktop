@@ -58,18 +58,18 @@ public sealed class NoriCloudClientTests
 		[
 			() => client.SendCodeAsync("a@b.com"),
 			() => client.VerifyCodeAsync("a@b.com", "123456"),
-			() => client.SignInWithPasswordAsync("a@b.com", "password"),
-			() => client.FetchSaveAsync("token"),
-			() => client.FetchSaveAsync("token", metaOnly: true),
-			() => client.UploadSaveAsync("token", "{}", 0),
-			() => client.DeleteSaveAsync("token"),
+			() => client.SignInWithPasswordAsync("a@b.com", "TEST_ONLY_PASSWORD"),
+			() => client.FetchSaveAsync("TEST_ONLY_TOKEN"),
+			() => client.FetchSaveAsync("TEST_ONLY_TOKEN", metaOnly: true),
+			() => client.UploadSaveAsync("TEST_ONLY_TOKEN", "{}", 0),
+			() => client.DeleteSaveAsync("TEST_ONLY_TOKEN"),
 		];
 		foreach (Func<Task> request in requests)
 		{
 			InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(request);
 			Assert.Contains("安全模式", error.Message, StringComparison.Ordinal);
 		}
-		await client.SignOutAsync("token");
+		await client.SignOutAsync("TEST_ONLY_TOKEN");
 		Assert.Empty(handler.Requests);
 	}
 
@@ -126,14 +126,14 @@ public sealed class NoriCloudClientTests
 	[Fact]
 	public async Task 验码成功后带回账户与令牌()
 	{
-		FakeHandler handler = new((HttpStatusCode.OK, """{"ok":true,"user":{"email":"a@b.com","name":"甲"},"session":{"token":"tok-123","expiresAt":"2027-01-01T00:00:00.000Z"}}"""));
+		FakeHandler handler = new((HttpStatusCode.OK, """{"ok":true,"user":{"email":"a@b.com","name":"甲"},"session":{"token":"TEST_ONLY_TOKEN","expiresAt":"2027-01-01T00:00:00.000Z"}}"""));
 		CloudAuthResult result = await Client(handler).VerifyCodeAsync("a@b.com", "123456");
 
 		Assert.True(result.Ok);
 		Assert.NotNull(result.Account);
 		Assert.Equal("a@b.com", result.Account.Email);
 		Assert.Equal("甲", result.Account.Name);
-		Assert.Equal("tok-123", result.Account.Token);
+		Assert.Equal("TEST_ONLY_TOKEN", result.Account.Token);
 		Assert.Equal("2027-01-01T00:00:00.000Z", result.Account.ExpiresAt);
 	}
 
@@ -284,16 +284,16 @@ public sealed class NoriCloudClientTests
 	public async Task 退出登录带上Bearer头()
 	{
 		FakeHandler handler = new((HttpStatusCode.OK, "{}"));
-		await Client(handler).SignOutAsync("tok-123");
+		await Client(handler).SignOutAsync("TEST_ONLY_TOKEN");
 
-		Assert.Equal("Bearer tok-123", handler.Requests[0].Headers.Authorization?.ToString());
+		Assert.Equal("Bearer TEST_ONLY_TOKEN", handler.Requests[0].Headers.Authorization?.ToString());
 	}
 
 	/// <summary>网络不通也不能抛：本机那份记录无论如何都要清掉。</summary>
 	[Fact]
 	public async Task 退出登录在网络失败时不抛()
 	{
-		await Client(new ThrowingHandler()).SignOutAsync("tok-123");
+		await Client(new ThrowingHandler()).SignOutAsync("TEST_ONLY_TOKEN");
 	}
 
 	// ── 地址 ───────────────────────────────────────────────────────────────

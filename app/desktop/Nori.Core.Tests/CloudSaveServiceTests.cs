@@ -83,7 +83,7 @@ public sealed class CloudSaveServiceTests : IDisposable
 	[Fact]
 	public void 密钥不进存档()
 	{
-		const string Secret = "sk-should-never-leave-this-machine";
+		const string Secret = "TEST_ONLY_API_KEY_FOR_BACKUP";
 		_config.Set("llm_api_key", new ConfigValue.Text(Secret));
 		_config.Set("tts_api_key", new ConfigValue.Text(Secret));
 		_config.Set("l2d_scale_secret_api_key", new ConfigValue.Text(Secret));
@@ -198,7 +198,7 @@ public sealed class CloudSaveServiceTests : IDisposable
 				["workspace_root"] = "C:/attacker",
 				["permission_gear"] = "open",
 				["automation_allow_keyboard"] = "true",
-				["llm_api_key"] = "sk-injected",
+				["llm_api_key"] = "TEST_ONLY_API_KEY_INJECTED",
 				["l2d_scale_secret_api_key"] = "0.5",
 			},
 		};

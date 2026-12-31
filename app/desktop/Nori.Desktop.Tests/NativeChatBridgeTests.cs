@@ -86,7 +86,7 @@ public partial class BridgeCommandsTests
 		Assert.Empty(fixture._services.Chat.GetHistory());
 		JsonElement snapshot = JsonSerializer.SerializeToElement(fixture._runtime.BuildSnapshot(), BridgeJson.Options);
 		Assert.False(snapshot.GetProperty("chat").GetProperty("configured").GetBoolean());
-		Assert.DoesNotContain("sk-unreachable", snapshot.GetRawText(), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_UNREACHABLE", snapshot.GetRawText(), StringComparison.Ordinal);
 	}
 
 	[Fact]
@@ -94,7 +94,7 @@ public partial class BridgeCommandsTests
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyEnabled, new ConfigValue.Boolean(true));
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("https://chat.invalid"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("native-only-secret"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_NATIVE_API_KEY"));
 		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text(""));
 		using NativeChatService service = new(_services, new Window());
 		int changes = 0;
@@ -103,7 +103,7 @@ public partial class BridgeCommandsTests
 		Assert.True(snapshot.GetProperty("chat").GetProperty("configured").GetBoolean());
 		Assert.Equal("luolicore", snapshot.GetProperty("chat").GetProperty("backend").GetString());
 		Assert.False(snapshot.GetProperty("ai").GetProperty("configured").GetBoolean());
-		Assert.DoesNotContain("native-only-secret", snapshot.GetRawText(), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_NATIVE_API_KEY", snapshot.GetRawText(), StringComparison.Ordinal);
 		Assert.Equal(JsonValueKind.Array, (await service.ExecuteAsync("chat_history_page")).ValueKind);
 		_runtime.InvalidateSnapshot();
 		Assert.True(changes > 0);

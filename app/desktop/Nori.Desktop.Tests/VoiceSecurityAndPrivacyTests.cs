@@ -201,7 +201,7 @@ public partial class BridgeCommandsTests
 	[Fact]
 	public void VoiceSecurityAndPrivacy_DiagnosticZipDoesNotContainVoicePayloadsOrUserPaths()
 	{
-		const string key = "sk-proj-U4gNzBc8sc1MvLp3WqK6C7";
+		const string key = "TEST_ONLY_API_KEY";
 		const string transcript = "recognizer payload: my private voice sentence";
 		const string pathInError = "/home/private-voice-user/recordings/clip.pcm";
 		const string endpoint = "https://private-voice.invalid/v1/transcribe";

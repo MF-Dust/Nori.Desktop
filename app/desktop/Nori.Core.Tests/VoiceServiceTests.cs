@@ -167,7 +167,7 @@ public class VoiceServiceTests : IDisposable
 	{
 		_config.Set("tts_provider", new ConfigValue.Text("indextts"));
 		_config.Set("tts_base_url", new ConfigValue.Text("https://api.modelverse.cn/v1"));
-		_config.Set("tts_api_key", new ConfigValue.Text("test-secret"));
+		_config.Set("tts_api_key", new ConfigValue.Text("TEST_ONLY_TTS_API_KEY"));
 		_config.Set("tts_voice", new ConfigValue.Text("uspeech:test-voice"));
 		FakePlayback playback = new();
 		CountingHandler handler = new();

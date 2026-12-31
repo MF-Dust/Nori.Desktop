@@ -56,7 +56,7 @@ public partial class BridgeCommandsTests
 	{
 		_config.Set(LuoLiCoreSettingsStore.KeyEnabled, new ConfigValue.Boolean(true));
 		_config.Set(LuoLiCoreSettingsStore.KeyBaseUrl, new ConfigValue.Text("https://chat.invalid"));
-		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("native-chat-secret"));
+		_config.Set(LuoLiCoreSettingsStore.KeyApiKey, new ConfigValue.Text("TEST_ONLY_NATIVE_CHAT_API_KEY"));
 		_config.Set(LuoLiCoreSettingsStore.KeySessionId, new ConfigValue.Text("session-native"));
 		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text(""));
 		_services.Http = http;
@@ -273,7 +273,7 @@ public partial class BridgeCommandsTests
 		_config.Set("tts_auto_play", new ConfigValue.Boolean(true));
 		_config.Set("tts_provider", new ConfigValue.Text("openai"));
 		_config.Set("tts_base_url", new ConfigValue.Text("https://chat.invalid/v1"));
-		_config.Set("tts_api_key", new ConfigValue.Text("test-voice-secret"));
+		_config.Set("tts_api_key", new ConfigValue.Text("TEST_ONLY_VOICE_API_KEY"));
 		using NativeChatTestSource source = new();
 		TaskCompletionSource<JsonElement> completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 		source.Received = payload =>
@@ -352,7 +352,7 @@ public partial class BridgeCommandsTests
 	{
 		NativeChatHttpHandler handler = new()
 		{
-			StreamBody = "event: error\ndata: {\"code\":\"failure\",\"message\":\"token=very-private /home/user/private.txt\",\"retryable\":false}\n\n",
+			StreamBody = "event: error\ndata: {\"code\":\"failure\",\"message\":\"token=TEST_ONLY_TOKEN /home/user/private.txt\",\"retryable\":false}\n\n",
 		};
 		using HttpClient http = new(handler);
 		await using AppRuntime runtime = CreateNativeChatRuntime(http);
@@ -362,7 +362,7 @@ public partial class BridgeCommandsTests
 		runtime.StartChat(source, "失败测试");
 		handler.ReleaseStream.TrySetResult();
 		JsonElement terminal = await failed.Task.WaitAsync(TimeSpan.FromSeconds(3));
-		Assert.DoesNotContain("very-private", terminal.GetRawText(), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN", terminal.GetRawText(), StringComparison.Ordinal);
 		Assert.DoesNotContain("private.txt", terminal.GetRawText(), StringComparison.Ordinal);
 		Assert.Empty(_services.Chat.GetHistory());
 		using AgentSessionLease lease = runtime.Engine.ReserveSession("after-error");

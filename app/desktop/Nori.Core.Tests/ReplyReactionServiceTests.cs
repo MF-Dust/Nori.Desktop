@@ -35,7 +35,7 @@ public sealed class ReplyReactionServiceTests : IDisposable
 	private void ConfigureLocalLlm()
 	{
 		_config.Set(AiSettingsStore.KeyLlmBaseUrl, new ConfigValue.Text("https://llm.example/v1"));
-		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("sk-local"));
+		_config.Set(AiSettingsStore.KeyLlmApiKey, new ConfigValue.Text("TEST_ONLY_API_KEY_LOCAL"));
 		_config.Set(AiSettingsStore.KeyLlmModel, new ConfigValue.Text("m"));
 	}
 

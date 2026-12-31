@@ -42,7 +42,7 @@ public sealed partial class BridgeCommandsTests
 			fixture._services.SignIn.SubmitAsync(new SignInState
 			{
 				Method = method, Phase = SignInPhase.Idle, CodeSent = codeSent,
-				Email = "a@b.com", Code = "123456", Password = "password",
+				Email = "a@b.com", Code = "123456", Password = "TEST_ONLY_PASSWORD",
 				ResendSeconds = 0, CanSubmit = true, SubmitLabel = "登录", Error = "", Status = "",
 			}));
 		Assert.Contains("安全模式", error.Message, StringComparison.Ordinal);
@@ -58,7 +58,7 @@ public sealed partial class BridgeCommandsTests
 		using HttpClient http = new(handler);
 		fixture._services.PublicHttp = http;
 		AccountSession session = fixture._services.SignIn.Session;
-		session.Save(new CloudAccount {Email = "a@b.com", Token = "test-token"}, SignInMethod.Code);
+		session.Save(new CloudAccount {Email = "a@b.com", Token = "TEST_ONLY_TOKEN"}, SignInMethod.Code);
 		CloudSyncService sync = fixture._services.CloudSync;
 		Func<Task>[] requests =
 		[
@@ -76,7 +76,7 @@ public sealed partial class BridgeCommandsTests
 
 		await fixture.CreateCommands().InvokeAsync(new FakeBridgeSource(WindowLabels.Main), "account_sign_out", Args(new { }));
 		Assert.Null(session.Current);
-		session.Save(new CloudAccount {Email = "a@b.com", Token = "test-token"}, SignInMethod.Code);
+		session.Save(new CloudAccount {Email = "a@b.com", Token = "TEST_ONLY_TOKEN"}, SignInMethod.Code);
 		await fixture._services.SignIn.SignOutAsync();
 		Assert.Null(session.Current);
 		Assert.Equal(0, handler.Requests);

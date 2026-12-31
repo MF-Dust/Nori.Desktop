@@ -71,7 +71,7 @@ public sealed class TornadoChatClientTests
 		List<string> chunks = [];
 		LlmUsageInfo? usage = null;
 
-		string text = await adapter.StreamAsync("https://example.test/v1", "sk-secret", "deepseek-chat", "系统", Hello, chunks.Add, info => usage = info);
+		string text = await adapter.StreamAsync("https://example.test/v1", "TEST_ONLY_API_KEY_SECRET", "deepseek-chat", "系统", Hello, chunks.Add, info => usage = info);
 
 		Assert.Equal("你好", text);
 		Assert.Equal(["你", "好"], chunks);
@@ -80,7 +80,7 @@ public sealed class TornadoChatClientTests
 		(HttpRequestMessage request, string body) = Assert.Single(handler.Requests);
 		Assert.Equal("https://example.test/v1/chat/completions", request.RequestUri?.ToString());
 		Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
-		Assert.Equal("sk-secret", request.Headers.Authorization?.Parameter);
+		Assert.Equal("TEST_ONLY_API_KEY_SECRET", request.Headers.Authorization?.Parameter);
 		Assert.False(request.Headers.Contains("api-key"));
 		Assert.Equal(ChatClientFactory.UserAgent, string.Join(" ", request.Headers.UserAgent.Select(part => part.ToString())));
 		JsonObject json = JsonNode.Parse(body)!.AsObject();
@@ -172,7 +172,7 @@ public sealed class TornadoChatClientTests
 		string? city = null;
 
 		string text = await adapter.StreamWithToolsAsync(
-			"https://api.anthropic.com/v1", "ant-secret", "claude-sonnet-4-5", "系统", Hello, [WeatherTool()],
+			"https://api.anthropic.com/v1", "TEST_ONLY_ANTHROPIC_API_KEY", "claude-sonnet-4-5", "系统", Hello, [WeatherTool()],
 			(_, args) =>
 			{
 				city = args?["city"]?.GetValue<string>();
@@ -185,7 +185,7 @@ public sealed class TornadoChatClientTests
 		Assert.Equal("北京", city);
 		(HttpRequestMessage request, string body) = handler.Requests[0];
 		Assert.Equal("https://api.anthropic.com/v1/messages", request.RequestUri?.ToString());
-		Assert.Equal("ant-secret", request.Headers.GetValues("x-api-key").Single());
+		Assert.Equal("TEST_ONLY_ANTHROPIC_API_KEY", request.Headers.GetValues("x-api-key").Single());
 		Assert.Equal(4096, JsonNode.Parse(body)!["max_tokens"]!.GetValue<int>());
 		string second = handler.Requests[1].Body;
 		Assert.Contains("\"tool_use_id\":\"toolu_1\"", second, StringComparison.Ordinal);
@@ -205,15 +205,15 @@ public sealed class TornadoChatClientTests
 		ChatMessageInput input = new("user", "看图") {ImageParts = [new ChatImagePart([1, 2, 3], "image/png")]};
 		List<string> chunks = [];
 
-		string text = await adapter.StreamAsync("https://generativelanguage.googleapis.com/v1beta", "g-secret", "gemini-2.5-flash", "系统", [input], chunks.Add);
+		string text = await adapter.StreamAsync("https://generativelanguage.googleapis.com/v1beta", "TEST_ONLY_GOOGLE_API_KEY", "gemini-2.5-flash", "系统", [input], chunks.Add);
 
 		Assert.Equal("晴天", text);
 		Assert.Equal(["晴", "天"], chunks);
 		(HttpRequestMessage request, string body) = Assert.Single(handler.Requests);
 		string url = request.RequestUri!.ToString();
 		Assert.StartsWith("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent", url, StringComparison.Ordinal);
-		Assert.DoesNotContain("g-secret", url, StringComparison.Ordinal);
-		Assert.Equal("g-secret", request.Headers.GetValues("x-goog-api-key").Single());
+		Assert.DoesNotContain("TEST_ONLY_GOOGLE_API_KEY", url, StringComparison.Ordinal);
+		Assert.Equal("TEST_ONLY_GOOGLE_API_KEY", request.Headers.GetValues("x-goog-api-key").Single());
 		Assert.Contains("\"data\":\"AQID\"", body, StringComparison.Ordinal);
 	}
 
@@ -277,16 +277,16 @@ public sealed class TornadoChatClientTests
 	[Fact]
 	public async Task HTTP错误保留状态码且不泄露密钥与提示词()
 	{
-		ScriptedHandler handler = new(_ => Json("""{"error":{"message":"Incorrect API key provided: sk-secret"}}""", HttpStatusCode.Unauthorized));
+		ScriptedHandler handler = new(_ => Json("""{"error":{"message":"Incorrect API key provided: TEST_ONLY_API_KEY_SECRET"}}""", HttpStatusCode.Unauthorized));
 		using HttpClient http = new(handler);
 		ChatClientLlmAdapter adapter = new(LlmProvider.OpenAi, http);
 
 		ChatException error = await Assert.ThrowsAsync<ChatException>(() =>
-			adapter.StreamAsync("https://example.test/v1", "sk-secret", "gpt-4o", "系统", [new("user", "私密提示词")], _ => { }));
+			adapter.StreamAsync("https://example.test/v1", "TEST_ONLY_API_KEY_SECRET", "gpt-4o", "系统", [new("user", "私密提示词")], _ => { }));
 
 		Assert.Contains("401", error.Message, StringComparison.Ordinal);
 		Assert.Contains("Incorrect API key", error.Message, StringComparison.Ordinal);
-		Assert.DoesNotContain("sk-secret", error.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_SECRET", error.Message, StringComparison.Ordinal);
 		Assert.DoesNotContain("私密提示词", error.Message, StringComparison.Ordinal);
 		Assert.DoesNotContain("example.test", error.Message, StringComparison.Ordinal);
 		HttpRequestException http401 = Assert.IsType<HttpRequestException>(error.InnerException);

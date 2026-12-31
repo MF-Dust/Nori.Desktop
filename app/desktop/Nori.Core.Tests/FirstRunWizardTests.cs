@@ -222,7 +222,7 @@ public sealed class FirstRunWizardTests
 
 	/// <summary>只有空白的那几项按没填算，不能把一串空格写进配置。</summary>
 	[Theory]
-	[InlineData("sk-live", "", "", true)]
+	[InlineData("TEST_ONLY_API_KEY", "", "", true)]
 	[InlineData("", "gpt-x", "", true)]
 	[InlineData("", "", "https://example.test/v1", true)]
 	[InlineData("   ", "\t", "  ", false)]
@@ -243,11 +243,11 @@ public sealed class FirstRunWizardTests
 	public void 没填地址时写入该协议的默认地址()
 	{
 		AiChatPatch patch = Assert.IsType<AiChatPatch>(
-			AiDraftDefaults.BuildPatch(new AiDraft {Provider = AiDraftDefaults.Google, ApiKey = "AIza-x"}));
+			AiDraftDefaults.BuildPatch(new AiDraft {Provider = AiDraftDefaults.Google, ApiKey = "TEST_ONLY_GOOGLE_API_KEY"}));
 
 		Assert.Equal("https://generativelanguage.googleapis.com/v1beta", patch.BaseUrl);
 		Assert.Equal(AiDraftDefaults.Google, patch.Provider);
-		Assert.Equal("AIza-x", patch.ApiKey);
+		Assert.Equal("TEST_ONLY_GOOGLE_API_KEY", patch.ApiKey);
 		Assert.Null(patch.Model);
 	}
 
@@ -255,7 +255,7 @@ public sealed class FirstRunWizardTests
 	public void 填了地址就用填的()
 	{
 		AiChatPatch patch = Assert.IsType<AiChatPatch>(AiDraftDefaults.BuildPatch(
-			new AiDraft {BaseUrl = "  https://proxy.test/v1  ", ApiKey = "sk-x"}));
+			new AiDraft {BaseUrl = "  https://proxy.test/v1  ", ApiKey = "TEST_ONLY_API_KEY_X"}));
 
 		Assert.Equal("https://proxy.test/v1", patch.BaseUrl);
 	}

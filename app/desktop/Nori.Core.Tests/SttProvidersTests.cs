@@ -68,13 +68,13 @@ public sealed class SttProvidersTests : IDisposable
 		RecordedAudio audio = new([0x52, 0x49, 0x46, 0x46], "audio/wav", "clip.wav");
 		string text1 = await provider.TranscribeAsync(audio, new SttRequestOptions
 		{
-			ApiKey = "sk-gpt-secret",
+			ApiKey = "TEST_ONLY_API_KEY_GPT_SECRET",
 		});
 		Assert.Equal("转写成功", text1);
 
 		CapturedRequest first = Assert.Single(requests);
 		Assert.Equal(new Uri("https://api.openai.com/v1/audio/transcriptions"), first.Uri);
-		Assert.Equal("Bearer sk-gpt-secret", first.Authorization);
+		Assert.Equal("Bearer TEST_ONLY_API_KEY_GPT_SECRET", first.Authorization);
 		Assert.Equal("gpt-transcribe", first.FormFields["model"]);
 		Assert.False(first.FormFields.ContainsKey("language"));
 		Assert.Equal("clip.wav", first.FileName);
@@ -85,7 +85,7 @@ public sealed class SttProvidersTests : IDisposable
 		{
 			Model = "custom-transcribe-v2",
 			Language = "ja",
-			ApiKey = "sk-gpt-secret",
+			ApiKey = "TEST_ONLY_API_KEY_GPT_SECRET",
 		});
 		Assert.Equal("转写成功", text2);
 
@@ -119,7 +119,7 @@ public sealed class SttProvidersTests : IDisposable
 		string text = await provider.TranscribeAsync(audio, new SttRequestOptions
 		{
 			BaseUrl = "http://127.0.0.1:8080/v1",
-			ApiKey = "sk-local",
+			ApiKey = "TEST_ONLY_API_KEY_LOCAL",
 			Language = "zh",
 		});
 
@@ -145,7 +145,7 @@ public sealed class SttProvidersTests : IDisposable
 			Model = GptTranscribeProvider.DefaultModel,
 			Language = "",
 			BaseUrl = "https://compat.example.com/v1",
-			ApiKey = "sk-test-fallback",
+			ApiKey = "TEST_ONLY_API_KEY_TEST_FALLBACK",
 		}));
 		Assert.Collection(requests,
 			first => Assert.Equal("gpt-transcribe", first.FormFields["model"]),
@@ -154,14 +154,14 @@ public sealed class SttProvidersTests : IDisposable
 				Assert.Equal("whisper-1", fallback.FormFields["model"]);
 				Assert.False(fallback.FormFields.ContainsKey("language"));
 				Assert.Equal(new Uri("https://compat.example.com/v1/audio/transcriptions"), fallback.Uri);
-				Assert.Equal("Bearer sk-test-fallback", fallback.Authorization);
+				Assert.Equal("Bearer TEST_ONLY_API_KEY_TEST_FALLBACK", fallback.Authorization);
 			});
 	}
 
 	[Fact]
 	public async Task GptTranscribeProvider显式指定自定义模型时不盲目降级且错误脱敏()
 	{
-		const string secret = "sk-never-leak-key-777";
+		const string secret = "TEST_ONLY_API_KEY_NEVER_LEAK_KEY_777";
 		List<string?> requestedModels = [];
 		StubHandler handler = new(req =>
 		{
@@ -197,7 +197,7 @@ public sealed class SttProvidersTests : IDisposable
 	[Fact]
 	public async Task GptTranscribeProvider与WhisperSttProvider在HTTP与传输异常下全链脱敏不泄露ApiKey()
 	{
-		const string secret = "sk-batch-secret-654321";
+		const string secret = "TEST_ONLY_API_KEY_BATCH_SECRET_654321";
 		RecordedAudio audio = new([1, 2, 3, 4], "audio/wav", "voice.wav");
 
 		// 传输层 HttpRequestException（含嵌套 InnerException）不得把 secret 留到 Exception.ToString()
@@ -246,7 +246,7 @@ public sealed class SttProvidersTests : IDisposable
 		await provider.TranscribeAsync(audio, new SttRequestOptions
 		{
 			BaseUrl = "https://compat.example.com/v1/?api-version=2024-06-01",
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 		Assert.Equal(
 			new Uri("https://compat.example.com/v1/audio/transcriptions?api-version=2024-06-01"),
@@ -256,7 +256,7 @@ public sealed class SttProvidersTests : IDisposable
 		await provider.TranscribeAsync(audio, new SttRequestOptions
 		{
 			BaseUrl = "http://localhost:8080/v1",
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 		Assert.Equal(new Uri("http://localhost:8080/v1/audio/transcriptions"), Assert.Single(uris));
 
@@ -265,7 +265,7 @@ public sealed class SttProvidersTests : IDisposable
 		await Assert.ThrowsAsync<InvalidOperationException>(() =>
 			provider.TranscribeAsync(audio, new SttRequestOptions { BaseUrl = "http://192.168.1.50:8080/v1" }));
 
-		const string urlSecret = "sk-url-embedded-secret";
+		const string urlSecret = "TEST_ONLY_API_KEY_URL_EMBEDDED_SECRET";
 		InvalidOperationException userInfoEx = await Assert.ThrowsAsync<InvalidOperationException>(() =>
 			provider.TranscribeAsync(audio, new SttRequestOptions { BaseUrl = $"https://{urlSecret}@api.openai.com/v1" }));
 		Assert.DoesNotContain(urlSecret, userInfoEx.ToString(), StringComparison.Ordinal);
@@ -278,7 +278,7 @@ public sealed class SttProvidersTests : IDisposable
 	[Fact]
 	public async Task GptTranscribeProvider鉴权失败直接拒绝且响应格式错误报告InvalidResponse()
 	{
-		const string secret = "sk-auth-secret-888";
+		const string secret = "TEST_ONLY_API_KEY_AUTH_SECRET_888";
 		StubHandler authFailHandler = new(_ =>
 			JsonResponse(
 				HttpStatusCode.Unauthorized,
@@ -311,7 +311,7 @@ public sealed class SttProvidersTests : IDisposable
 	[Fact]
 	public async Task WhisperSttProvider保持原有Whisper1行为且实现ISttProvider并对错误脱敏()
 	{
-		const string secret = "sk-whisper-secret-321";
+		const string secret = "TEST_ONLY_API_KEY_WHISPER_SECRET_321";
 		_config.Set("stt_api_key", new ConfigValue.Text(secret));
 
 		List<CapturedRequest> requests = [];

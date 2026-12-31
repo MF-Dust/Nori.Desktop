@@ -58,10 +58,10 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("https://sk-leak-secret-123@api.openai.com/v1", "sk-leak-secret-123")]
-	[InlineData("https://api.openai.com/v1?api_key=sk-query-secret-456", "sk-query-secret-456")]
-	[InlineData("https://api.openai.com/v1?token=tok-secret-789", "tok-secret-789")]
-	[InlineData("https://api.openai.com/v1?foo=arbitrary-secret-000", "arbitrary-secret-000")]
+	[InlineData("https://TEST_ONLY_API_KEY_LEAK_SECRET_123@api.openai.com/v1", "TEST_ONLY_API_KEY_LEAK_SECRET_123")]
+	[InlineData("https://api.openai.com/v1?api_key=TEST_ONLY_API_KEY_QUERY_SECRET_456", "TEST_ONLY_API_KEY_QUERY_SECRET_456")]
+	[InlineData("https://api.openai.com/v1?token=TEST_ONLY_TOKEN_QUERY_789", "TEST_ONLY_TOKEN_QUERY_789")]
+	[InlineData("https://api.openai.com/v1?foo=TEST_ONLY_PARAM_000", "TEST_ONLY_PARAM_000")]
 	[InlineData("https://api.openai.com/v1?intent=other", "other")]
 	public void 拒绝URL内嵌凭据与非Intent查询参数且异常不含密钥(string badUrl, string secret)
 	{
@@ -79,7 +79,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		await using IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
 			BaseUrl = "https://api.openai.com/v1/",
-			ApiKey = "sk-live-secret-test",
+			ApiKey = "TEST_ONLY_API_KEY_FOR_REALTIME",
 			Language = "zh",
 			HeartbeatInterval = TimeSpan.FromSeconds(15),
 		});
@@ -90,9 +90,9 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		Assert.Equal(TimeSpan.FromSeconds(15), transport.KeepAliveInterval);
 
 		Assert.True(transport.Headers.TryGetValue("Authorization", out string? auth));
-		Assert.Equal("Bearer sk-live-secret-test", auth);
+		Assert.Equal("Bearer TEST_ONLY_API_KEY_FOR_REALTIME", auth);
 		Assert.False(transport.Headers.ContainsKey("OpenAI-Beta"));
-		Assert.DoesNotContain("sk-live-secret-test", transport.ConnectedUri!.ToString(), StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_FOR_REALTIME", transport.ConnectedUri!.ToString(), StringComparison.Ordinal);
 
 		string sentJson = Assert.Single(transport.SentTextMessages);
 		JsonObject root = JsonNode.Parse(sentJson)!.AsObject();
@@ -126,7 +126,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		await using IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
 			BaseUrl = "http://127.0.0.1:8080/v1",
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			Model = "custom-realtime-model",
 			Language = "   ",
 		});
@@ -140,7 +140,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 	[Fact]
 	public async Task 建连异常发送异常与服务端Error对ApiKey全链严格脱敏()
 	{
-		const string secret = "my-super-secret-key-999";
+		const string secret = "TEST_ONLY_API_KEY_REALTIME_ERROR";
 
 		FakeRealtimeTransport failingConnectTransport = new()
 		{
@@ -199,7 +199,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider closedProvider = new(_config, () => closedTransport);
 
 		VoiceProviderException closeEx = await Assert.ThrowsAsync<VoiceProviderException>(() =>
-			closedProvider.OpenStreamingSessionAsync(new SttRequestOptions { ApiKey = "sk-1" }));
+			closedProvider.OpenStreamingSessionAsync(new SttRequestOptions { ApiKey = "TEST_ONLY_API_KEY_1" }));
 		Assert.Equal(VoiceFailureKind.Network, closeEx.FailureKind);
 		Assert.True(closedTransport.Disposed);
 
@@ -209,7 +209,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		VoiceProviderException timeoutEx = await Assert.ThrowsAsync<VoiceProviderException>(() =>
 			timeoutProvider.OpenStreamingSessionAsync(new SttRequestOptions
 			{
-				ApiKey = "sk-1",
+				ApiKey = "TEST_ONLY_API_KEY_1",
 				SessionReadyTimeout = TimeSpan.FromMilliseconds(40),
 			}));
 		Assert.Equal(VoiceFailureKind.Timeout, timeoutEx.FailureKind);
@@ -228,7 +228,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		await using IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 
 		await Assert.ThrowsAsync<ArgumentException>(() => session.AppendAudioAsync(new byte[] { 1, 2, 3 }));
@@ -291,7 +291,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		await using IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 
 		_ = await session.Events.ReadAsync(); // SessionUpdated
@@ -319,7 +319,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 	[Fact]
 	public async Task 解析服务端全量事件并保持乱序与多ItemId关联和单调Sequence()
 	{
-		const string secret = "sk-item-secret";
+		const string secret = "TEST_ONLY_API_KEY_ITEM_SECRET";
 		FakeRealtimeTransport transport = new();
 		transport.QueueIncomingText("{\"type\":\"session.updated\"}");
 		// delta for item_B arrives BEFORE committed for item_B, and interleaved with item_A
@@ -418,7 +418,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 
 		await session.CloseAsync();
@@ -447,7 +447,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 
 		Task disposeTask = session.DisposeAsync().AsTask();
@@ -471,7 +471,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 		});
 
 		Task send1 = session.AppendAudioAsync(new byte[] { 1, 2, 3, 4 });
@@ -509,7 +509,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		VoiceProviderException ex = await Assert.ThrowsAsync<VoiceProviderException>(() =>
 			provider.OpenStreamingSessionAsync(new SttRequestOptions
 			{
-				ApiKey = "sk-test",
+				ApiKey = "TEST_ONLY_API_KEY_TEST",
 				SessionReadyTimeout = TimeSpan.FromMilliseconds(50),
 			}));
 
@@ -530,7 +530,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider1 = new(_config, () => handshakeHangTransport);
 		await using IStreamingSttSession session1 = await provider1.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			CloseTimeout = TimeSpan.FromMilliseconds(50),
 		});
 
@@ -556,7 +556,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider2 = new(_config, () => sendHangTransport);
 		await using IStreamingSttSession session2 = await provider2.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			CloseTimeout = TimeSpan.FromMilliseconds(50),
 		});
 
@@ -584,7 +584,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider provider = new(_config, () => transport);
 		await using IStreamingSttSession session = await provider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			EventChannelCapacity = 2,
 			EventBackpressureTimeout = TimeSpan.FromSeconds(2),
 		});
@@ -623,7 +623,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider overflowProvider = new(_config, () => overflowTransport);
 		await using IStreamingSttSession overflowSession = await overflowProvider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			EventChannelCapacity = 3,
 			EventBackpressureTimeout = TimeSpan.FromMilliseconds(40),
 		});
@@ -658,7 +658,7 @@ public sealed class OpenAiRealtimeSttTests : IDisposable
 		OpenAiRealtimeSttProvider terminalProvider = new(_config, () => terminalTransport);
 		await using IStreamingSttSession terminalSession = await terminalProvider.OpenStreamingSessionAsync(new SttRequestOptions
 		{
-			ApiKey = "sk-test",
+			ApiKey = "TEST_ONLY_API_KEY_TEST",
 			EventChannelCapacity = 2,
 			EventBackpressureTimeout = TimeSpan.FromMilliseconds(40),
 		});

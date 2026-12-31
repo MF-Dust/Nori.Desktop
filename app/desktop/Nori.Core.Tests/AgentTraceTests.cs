@@ -49,16 +49,16 @@ public sealed class AgentTraceTests
 	public void 结构化字段也经过统一脱敏()
 	{
 		AgentTraceRecord record = new(
-			"session api_key=secret-value C:\\Users\\Nori\\chat.log",
+			"session api_key=TEST_ONLY_API_KEY C:\\Users\\Nori\\chat.log",
 			"tool",
 			12,
 			0,
-			"tool token=another-secret",
+			"tool token=TEST_ONLY_TOKEN",
 			"completed");
 		string serialized = JsonSerializer.Serialize(record);
 
-		Assert.DoesNotContain("secret-value", serialized, StringComparison.Ordinal);
-		Assert.DoesNotContain("another-secret", serialized, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", serialized, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN", serialized, StringComparison.Ordinal);
 		Assert.DoesNotContain("C:\\Users\\Nori", serialized, StringComparison.Ordinal);
 	}
 }

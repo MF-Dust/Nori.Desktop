@@ -42,7 +42,7 @@ public sealed class AccountSessionTests : IDisposable
 		GC.SuppressFinalize(this);
 	}
 
-	private static CloudAccount Sample(string token = "s3ss10n-t0k3n-abcdef0123456789") => new()
+	private static CloudAccount Sample(string token = "TEST_ONLY_SESSION_TOKEN") => new()
 	{
 		Email = "nori@example.com",
 		Name = "Nori",
@@ -66,7 +66,7 @@ public sealed class AccountSessionTests : IDisposable
 		Assert.NotNull(current);
 		Assert.Equal("nori@example.com", current.Email);
 		Assert.Equal("Nori", current.Name);
-		Assert.Equal("s3ss10n-t0k3n-abcdef0123456789", current.Token);
+		Assert.Equal("TEST_ONLY_SESSION_TOKEN", current.Token);
 		Assert.Equal("2027-01-01T00:00:00.000Z", current.ExpiresAt);
 		Assert.True(_session.IsSignedIn);
 	}
@@ -81,7 +81,7 @@ public sealed class AccountSessionTests : IDisposable
 	[Fact]
 	public void 令牌在库里是密文()
 	{
-		const string token = "s3ss10n-t0k3n-abcdef0123456789";
+		const string token = "TEST_ONLY_SESSION_TOKEN";
 		_session.Save(Sample(token), SignInMethod.Code);
 
 		string stored = _config.RawValue(AccountSession.TokenKey);
@@ -134,7 +134,7 @@ public sealed class AccountSessionTests : IDisposable
 		CloudSyncService.WriteRevision(_config, "nori@example.com", 7);
 
 		_session.Clear();
-		_session.Save(Sample(token: "another-token-0123456789abcdef") with {Email = "Nori@Example.COM"}, SignInMethod.Code);
+		_session.Save(Sample(token: "TEST_ONLY_OTHER_SESSION_TOKEN") with {Email = "Nori@Example.COM"}, SignInMethod.Code);
 
 		Assert.Equal(7, CloudSyncService.KnownRevisionOf(_config));
 	}

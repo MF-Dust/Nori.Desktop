@@ -102,13 +102,13 @@ public class LlmAdapterTests
 
 		using HttpTestHandler error = new(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
 		{
-			Content = new StringContent("secret=do-not-show")
+			Content = new StringContent("secret=TEST_ONLY_VALUE_DO_NOT_SHOW")
 		});
 		using HttpClient errorClient = new(error);
 		OpenAiChatAdapter errorAdapter = new(errorClient);
 		ChatException failure = await Assert.ThrowsAsync<ChatException>(() =>
 			errorAdapter.FetchModelsAsync("https://example.test/v1", "key"));
-		Assert.DoesNotContain("do-not-show", failure.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_VALUE_DO_NOT_SHOW", failure.Message, StringComparison.Ordinal);
 	}
 
 	[Fact]

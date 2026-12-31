@@ -169,7 +169,7 @@ public sealed class AnySearchToolTests : IDisposable
 	[Fact]
 	public async Task 自定义端点不会继承已保存密钥()
 	{
-		_config.Set("anysearch_api_key", new ConfigValue.Text("stored-secret"));
+		_config.Set("anysearch_api_key", new ConfigValue.Text("TEST_ONLY_STORED_API_KEY"));
 
 		ToolResult result = await Call("anySearch", new JsonObject
 		{
@@ -180,7 +180,7 @@ public sealed class AnySearchToolTests : IDisposable
 		Assert.Equal("AnySearch 配置无效。", result.Error);
 		Assert.Equal("configuration", result.Diagnostic?.Category);
 		Assert.Empty(_handler.RequestBodies);
-		Assert.DoesNotContain("stored-secret", result.Error, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_STORED_API_KEY", result.Error, StringComparison.Ordinal);
 	}
 
 	[Fact]

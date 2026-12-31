@@ -78,7 +78,7 @@ public sealed class MemoryTransferTests : IDisposable
 		Assert.Equal(MemoryTransferErrorCategory.InvalidItem, Assert.Single(invalidScore.Errors).Category);
 
 		// 脱敏回归夹具，验证未知字段不会回显到结果。
-		const string secret = "secret-do-not-leak"; // nosemgrep
+		const string secret = "TEST_ONLY_SECRET_DO_NOT_LEAK"; // nosemgrep
 		MemoryTransferPreview unknownField = _service.Preview(
 			"{\"version\":\"nori-memory-v1\",\"memories\":[{\"content\":\"安全内容\",\"kind\":\"general\",\"embedding\":\""
 			+ secret + "\"}]}");

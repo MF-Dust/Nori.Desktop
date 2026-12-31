@@ -21,12 +21,12 @@ public sealed class TelemetrySanitizerTests
 	public void 普通诊断文本会移除密钥凭据和路径()
 	{
 		// 脱敏测试必须包含会被清除的伪凭据与用户信息。
-		string raw = "api_key=sk-secret https://user:password@example.com/v1?token=token-secret /home/user/nori.db";
+		string raw = "api_key=TEST_ONLY_API_KEY_SECRET https://user:TEST_ONLY_PASSWORD@example.com/v1?token=TEST_ONLY_TOKEN /home/user/nori.db";
 		string scrubbed = TelemetrySanitizer.ScrubText(raw);
 
-		Assert.DoesNotContain("sk-secret", scrubbed, StringComparison.Ordinal);
-		Assert.DoesNotContain("password@example", scrubbed, StringComparison.Ordinal);
-		Assert.DoesNotContain("token-secret", scrubbed, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_SECRET", scrubbed, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_PASSWORD@example", scrubbed, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_TOKEN", scrubbed, StringComparison.Ordinal);
 		Assert.DoesNotContain("/home/user/nori.db", scrubbed, StringComparison.Ordinal);
 		Assert.Contains("[redacted]", scrubbed, StringComparison.Ordinal);
 		Assert.Contains("[path]", scrubbed, StringComparison.Ordinal);
@@ -62,7 +62,7 @@ public sealed class TelemetrySanitizerTests
 			["failure_kind"] = "timeout",
 			["operation"] = "bridge.test",
 			["user_content"] = "聊天正文",
-			["api_key"] = "sk-secret",
+			["api_key"] = "TEST_ONLY_API_KEY_SECRET",
 			["PLUGIN_ID"] = "cloud-music",
 			["hresult"] = "0x800711C7",
 			["assembly"] = "Blocked.dll",

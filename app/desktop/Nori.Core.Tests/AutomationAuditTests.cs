@@ -54,7 +54,7 @@ public sealed class AutomationAuditTests : IDisposable
 			AutomationAuditTaskKind.Browser,
 			AutomationAuditEventCategory.Fill,
 			AutomationAuditOutcome.Failed,
-			"https://example.test/?token=secret 输入正文"));
+			"https://example.test/?token=TEST_ONLY_TOKEN 输入正文"));
 
 		AutomationAuditRecord record = Assert.Single(repository.List());
 		Assert.Equal(taskId, record.TaskId);
@@ -72,7 +72,7 @@ public sealed class AutomationAuditTests : IDisposable
 			return string.Join("|", Enumerable.Range(0, reader.FieldCount).Select(reader.GetValue));
 		});
 		Assert.DoesNotContain("example.test", raw, StringComparison.Ordinal);
-		Assert.DoesNotContain("token=secret", raw, StringComparison.Ordinal);
+		Assert.DoesNotContain("token=TEST_ONLY_TOKEN", raw, StringComparison.Ordinal);
 		Assert.DoesNotContain("输入正文", raw, StringComparison.Ordinal);
 	}
 

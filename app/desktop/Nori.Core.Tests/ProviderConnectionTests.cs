@@ -40,23 +40,23 @@ public sealed class ProviderConnectionTests
 	{
 		using HttpTestHandler handler = new(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
 		{
-			Content = new StringContent("{\"error\":{\"message\":\"api_key=secret-key\"}}", Encoding.UTF8, "application/json"),
+			Content = new StringContent("{\"error\":{\"message\":\"api_key=TEST_ONLY_API_KEY\"}}", Encoding.UTF8, "application/json"),
 		});
 		using HttpClient http = new(handler);
 		OpenAiEmbeddingAdapter embedding = new(http);
 		ProviderConnectionTester tester = new(http, embedding);
 
 		ProviderConnectionTestResult result = await tester.TestLlmAsync(
-			"openai", "https://example.test/v1", "secret-key", "test-model");
+			"openai", "https://example.test/v1", "TEST_ONLY_API_KEY", "test-model");
 
 		Assert.False(result.Success);
 		Assert.Equal("authentication", result.Category);
-		Assert.DoesNotContain("secret-key", result.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY", result.Message, StringComparison.Ordinal);
 	}
 
 	[Theory]
-	[InlineData(HttpStatusCode.Forbidden, "authentication", "forbidden-secret")]
-	[InlineData(HttpStatusCode.TooManyRequests, "rate_limited", "rate-secret")]
+	[InlineData(HttpStatusCode.Forbidden, "authentication", "TEST_ONLY_API_KEY_FORBIDDEN")]
+	[InlineData(HttpStatusCode.TooManyRequests, "rate_limited", "TEST_ONLY_API_KEY_RATE")]
 	public async Task LLM探测按HTTP状态分类且不泄露密钥(HttpStatusCode status, string category, string secret)
 	{
 		using HttpTestHandler handler = new(_ => new HttpResponseMessage(status)
@@ -79,7 +79,7 @@ public sealed class ProviderConnectionTests
 	public async Task LLM探测错误不会回传URL响应正文或本机路径()
 	{
 		using HttpTestHandler handler = new(_ => throw new HttpRequestException(
-			"请求 https://user:password@example.test/v1 失败: response-body=private text C:\\Users\\Nori\\secret.log"));
+			"请求 https://user:TEST_ONLY_PASSWORD@example.test/v1 失败: response-body=private text C:\\Users\\Nori\\secret.log"));
 		using HttpClient http = new(handler);
 		OpenAiEmbeddingAdapter embedding = new(http);
 		ProviderConnectionTester tester = new(http, embedding);
@@ -88,7 +88,7 @@ public sealed class ProviderConnectionTests
 			"openai", "https://example.test/v1", "test-key", "test-model");
 
 		Assert.False(result.Success);
-		Assert.DoesNotContain("password", result.Message, StringComparison.OrdinalIgnoreCase);
+		Assert.DoesNotContain("TEST_ONLY_PASSWORD", result.Message, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("response-body", result.Message, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("C:\\Users\\Nori", result.Message, StringComparison.Ordinal);
 	}
@@ -104,11 +104,11 @@ public sealed class ProviderConnectionTests
 		cancellation.Cancel();
 
 		ProviderConnectionTestResult result = await tester.TestLlmAsync(
-			"openai", "https://example.test/v1", "timeout-secret", "test-model", cancellation.Token);
+			"openai", "https://example.test/v1", "TEST_ONLY_API_KEY_TIMEOUT", "test-model", cancellation.Token);
 
 		Assert.False(result.Success);
 		Assert.Equal("timeout", result.Category);
-		Assert.DoesNotContain("timeout-secret", result.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_TIMEOUT", result.Message, StringComparison.Ordinal);
 	}
 
 	[Fact]
@@ -120,12 +120,12 @@ public sealed class ProviderConnectionTests
 		ProviderConnectionTester tester = new(http, embedding);
 
 		ProviderConnectionTestResult result = await tester.TestLlmAsync(
-			"openai", "https://example.test/v1", "protocol-secret", "test-model");
+			"openai", "https://example.test/v1", "TEST_ONLY_API_KEY_PROTOCOL", "test-model");
 
 		Assert.False(result.Success);
 		Assert.Equal("protocol", result.Category);
 		Assert.Contains("格式", result.Message, StringComparison.Ordinal);
-		Assert.DoesNotContain("protocol-secret", result.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain("TEST_ONLY_API_KEY_PROTOCOL", result.Message, StringComparison.Ordinal);
 	}
 
 	[Fact]

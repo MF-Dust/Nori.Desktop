@@ -137,6 +137,7 @@ public sealed class MemoryStore
 				INSERT INTO memory_atoms
 					(parent_memory_id, atom_type, content, importance, confidence, status, created_at, ttl_days, expires_at)
 				VALUES ($parent, $kind, $content, $importance, $confidence, 'active', $created, $ttl, $expires);
+				SELECT last_insert_rowid();
 				""";
 			AddParameter(atom, "$parent", memoryId);
 			AddParameter(atom, "$kind", storageKind);
@@ -146,24 +147,25 @@ public sealed class MemoryStore
 			AddParameter(atom, "$created", now);
 			AddParameter(atom, "$ttl", ttlDays);
 			AddParameter(atom, "$expires", expiresAt);
-			atom.ExecuteNonQuery();
-			using SqliteCommand atomIdCommand = connection.CreateCommand();
-			atomIdCommand.Transaction = transaction;
-			atomIdCommand.CommandText = "SELECT last_insert_rowid();";
-			long atomId = Convert.ToInt64(atomIdCommand.ExecuteScalar(), CultureInfo.InvariantCulture);
+			long atomId = Convert.ToInt64(atom.ExecuteScalar(), CultureInfo.InvariantCulture);
 
 			if (sources is not null)
 			{
+				using SqliteCommand sourceCommand = connection.CreateCommand();
+				sourceCommand.Transaction = transaction;
+				sourceCommand.CommandText = "INSERT INTO memory_sources(memory_id, role, content, message_time, sequence) VALUES ($memory, $role, $content, $time, $sequence)";
+				SqliteParameter memoryParameter = sourceCommand.Parameters.Add("$memory", SqliteType.Integer);
+				SqliteParameter roleParameter = sourceCommand.Parameters.Add("$role", SqliteType.Text);
+				SqliteParameter contentParameter = sourceCommand.Parameters.Add("$content", SqliteType.Text);
+				SqliteParameter timeParameter = sourceCommand.Parameters.Add("$time", SqliteType.Text);
+				SqliteParameter sequenceParameter = sourceCommand.Parameters.Add("$sequence", SqliteType.Integer);
+				memoryParameter.Value = memoryId;
 				foreach (MemorySource sourceRow in sources)
 				{
-					using SqliteCommand sourceCommand = connection.CreateCommand();
-					sourceCommand.Transaction = transaction;
-					sourceCommand.CommandText = "INSERT INTO memory_sources(memory_id, role, content, message_time, sequence) VALUES ($memory, $role, $content, $time, $sequence)";
-					AddParameter(sourceCommand, "$memory", memoryId);
-					AddParameter(sourceCommand, "$role", sourceRow.Role);
-					AddParameter(sourceCommand, "$content", sourceRow.Content);
-					AddParameter(sourceCommand, "$time", sourceRow.MessageTime);
-					AddParameter(sourceCommand, "$sequence", sourceRow.Sequence);
+					roleParameter.Value = sourceRow.Role;
+					contentParameter.Value = sourceRow.Content;
+					timeParameter.Value = (object?)sourceRow.MessageTime ?? DBNull.Value;
+					sequenceParameter.Value = sourceRow.Sequence;
 					sourceCommand.ExecuteNonQuery();
 				}
 			}
@@ -265,17 +267,21 @@ public sealed class MemoryStore
 		return _database.Locked(connection =>
 		{
 			using SqliteTransaction transaction = connection.BeginTransaction();
+			using SqliteCommand command = connection.CreateCommand();
+			command.Transaction = transaction;
+			command.CommandText = "UPDATE memories SET embedding = NULL, embedding_blob = $embedding_blob, embedding_fingerprint = $fingerprint WHERE id = $id AND updated_at = $updated_at AND status IN ('active', 'dormant')";
+			SqliteParameter idParameter = command.Parameters.Add("$id", SqliteType.Integer);
+			SqliteParameter updatedAtParameter = command.Parameters.Add("$updated_at", SqliteType.Text);
+			SqliteParameter embeddingParameter = command.Parameters.Add("$embedding_blob", SqliteType.Blob);
+			SqliteParameter fingerprintParameter = command.Parameters.Add("$fingerprint", SqliteType.Text);
+			fingerprintParameter.Value = fingerprint;
 			int count = 0;
 			foreach (MemoryEmbeddingUpdate update in updates)
 			{
-				if (update.Vector.Length == 0 || update.Vector.Any(value => !float.IsFinite(value))) continue;
-				using SqliteCommand command = connection.CreateCommand();
-				command.Transaction = transaction;
-				command.CommandText = "UPDATE memories SET embedding = NULL, embedding_blob = $embedding_blob, embedding_fingerprint = $fingerprint WHERE id = $id AND updated_at = $updated_at AND status IN ('active', 'dormant')";
-				AddParameter(command, "$id", update.Id);
-				AddParameter(command, "$updated_at", update.UpdatedAt);
-				AddParameter(command, "$embedding_blob", EmbeddingVectorCodec.Encode(update.Vector));
-				AddParameter(command, "$fingerprint", fingerprint);
+				if (update.Vector.Length == 0 || !IsFiniteVector(update.Vector)) continue;
+				idParameter.Value = update.Id;
+				updatedAtParameter.Value = update.UpdatedAt;
+				embeddingParameter.Value = EmbeddingVectorCodec.Encode(update.Vector);
 				count += command.ExecuteNonQuery();
 			}
 			transaction.Commit();
@@ -785,16 +791,21 @@ public sealed class MemoryStore
 		_database.Locked(connection =>
 		{
 			using SqliteTransaction transaction = connection.BeginTransaction();
+			using SqliteCommand command = connection.CreateCommand();
+			command.Transaction = transaction;
+			command.CommandText = "INSERT INTO memory_sources(memory_id, role, content, message_time, sequence) VALUES ($memory, $role, $content, $time, $sequence)";
+			SqliteParameter memoryParameter = command.Parameters.Add("$memory", SqliteType.Integer);
+			SqliteParameter roleParameter = command.Parameters.Add("$role", SqliteType.Text);
+			SqliteParameter contentParameter = command.Parameters.Add("$content", SqliteType.Text);
+			SqliteParameter timeParameter = command.Parameters.Add("$time", SqliteType.Text);
+			SqliteParameter sequenceParameter = command.Parameters.Add("$sequence", SqliteType.Integer);
+			memoryParameter.Value = memoryId;
 			foreach (MemorySource source in sources)
 			{
-				using SqliteCommand command = connection.CreateCommand();
-				command.Transaction = transaction;
-				command.CommandText = "INSERT INTO memory_sources(memory_id, role, content, message_time, sequence) VALUES ($memory, $role, $content, $time, $sequence)";
-				AddParameter(command, "$memory", memoryId);
-				AddParameter(command, "$role", source.Role);
-				AddParameter(command, "$content", source.Content);
-				AddParameter(command, "$time", source.MessageTime);
-				AddParameter(command, "$sequence", source.Sequence);
+				roleParameter.Value = source.Role;
+				contentParameter.Value = source.Content;
+				timeParameter.Value = (object?)source.MessageTime ?? DBNull.Value;
+				sequenceParameter.Value = source.Sequence;
 				command.ExecuteNonQuery();
 			}
 			transaction.Commit();
@@ -1037,19 +1048,24 @@ public sealed class MemoryStore
 		_database.Locked(connection =>
 		{
 			using SqliteTransaction transaction = connection.BeginTransaction();
+			string now = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+			using SqliteCommand command = connection.CreateCommand();
+			command.Transaction = transaction;
+			command.CommandText = "UPDATE memories SET access_count = access_count + 1, last_accessed_at = $now, status = CASE WHEN status = 'dormant' THEN 'active' ELSE status END WHERE id = $id";
+			SqliteParameter idParameter = command.Parameters.Add("$id", SqliteType.Integer);
+			SqliteParameter nowParameter = command.Parameters.Add("$now", SqliteType.Text);
+			nowParameter.Value = now;
+			using SqliteCommand atoms = connection.CreateCommand();
+			atoms.Transaction = transaction;
+			atoms.CommandText = "UPDATE memory_atoms SET status = 'active', last_accessed_at = $now WHERE parent_memory_id = $id AND status = 'dormant'";
+			SqliteParameter atomIdParameter = atoms.Parameters.Add("$id", SqliteType.Integer);
+			SqliteParameter atomNowParameter = atoms.Parameters.Add("$now", SqliteType.Text);
+			atomNowParameter.Value = now;
 			foreach (long id in unique)
 			{
-				using SqliteCommand command = connection.CreateCommand();
-				command.Transaction = transaction;
-				command.CommandText = "UPDATE memories SET access_count = access_count + 1, last_accessed_at = $now, status = CASE WHEN status = 'dormant' THEN 'active' ELSE status END WHERE id = $id";
-				AddParameter(command, "$id", id);
-				AddParameter(command, "$now", DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+				idParameter.Value = id;
 				command.ExecuteNonQuery();
-				using SqliteCommand atoms = connection.CreateCommand();
-				atoms.Transaction = transaction;
-				atoms.CommandText = "UPDATE memory_atoms SET status = 'active', last_accessed_at = $now WHERE parent_memory_id = $id AND status = 'dormant'";
-				AddParameter(atoms, "$id", id);
-				AddParameter(atoms, "$now", DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+				atomIdParameter.Value = id;
 				atoms.ExecuteNonQuery();
 			}
 			transaction.Commit();
@@ -1512,13 +1528,15 @@ public sealed class MemoryStore
 		_database.Locked(connection =>
 		{
 			using SqliteTransaction transaction = connection.BeginTransaction();
+			using SqliteCommand command = connection.CreateCommand();
+			command.Transaction = transaction;
+			command.CommandText = "UPDATE memories SET embedding = NULL, embedding_blob = $embedding_blob WHERE id = $id AND embedding IS NOT NULL";
+			SqliteParameter idParameter = command.Parameters.Add("$id", SqliteType.Integer);
+			SqliteParameter embeddingParameter = command.Parameters.Add("$embedding_blob", SqliteType.Blob);
 			foreach ((long id, byte[] blob) in migrations)
 			{
-				using SqliteCommand command = connection.CreateCommand();
-				command.Transaction = transaction;
-				command.CommandText = "UPDATE memories SET embedding = NULL, embedding_blob = $embedding_blob WHERE id = $id AND embedding IS NOT NULL";
-				AddParameter(command, "$id", id);
-				AddParameter(command, "$embedding_blob", blob);
+				idParameter.Value = id;
+				embeddingParameter.Value = blob;
 				command.ExecuteNonQuery();
 			}
 			transaction.Commit();
@@ -1567,6 +1585,13 @@ public sealed class MemoryStore
 	private static void ValidateScore(double value, string name)
 	{
 		if (!double.IsFinite(value) || value is < 0 or > 1) throw new ArgumentOutOfRangeException(name, "分数必须在 0 到 1 之间");
+	}
+
+	private static bool IsFiniteVector(ReadOnlySpan<float> vector)
+	{
+		foreach (float value in vector)
+			if (!float.IsFinite(value)) return false;
+		return true;
 	}
 
 	private static void AddParameter(SqliteCommand command, string name, object? value) => command.Parameters.AddWithValue(name, value ?? DBNull.Value);

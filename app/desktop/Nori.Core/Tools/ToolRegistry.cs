@@ -181,7 +181,10 @@ public sealed class ToolRegistry
 	{
 		lock (_gate)
 		{
-			return _tools.Values.Where(tool => tool.Enabled && !_disabled.Contains(tool.Name)).ToList();
+			List<RegisteredTool> result = new(_tools.Count);
+			foreach (RegisteredTool tool in _tools.Values)
+				if (tool.Enabled && !_disabled.Contains(tool.Name)) result.Add(tool);
+			return result;
 		}
 	}
 
@@ -247,10 +250,11 @@ public sealed class ToolRegistry
 				description = ToolLimits.CapText(tool.Description, ToolLimits.MaxDescriptionCharacters),
 				parameters = ToolLimits.CapSchema(tool.Parameters),
 			};
-			List<object> next = [.. list, candidate];
-			string serialized = JsonSerializer.Serialize(next, JsonOptions);
+			list.Add(candidate);
+			string serialized = JsonSerializer.Serialize(list, JsonOptions);
 			if (serialized.Length > ToolLimits.MaxToolsPromptCharacters)
 			{
+				list.RemoveAt(list.Count - 1);
 				// 工具清单按注册顺序确定性截断，不能让后注册的外部工具挤掉全部内置工具。
 				if (list.Count == 0)
 				{

@@ -186,10 +186,13 @@ public sealed class MemoryService : IAsyncDisposable
 	public async Task<float[]?> EmbedAsync(string text, CancellationToken cancellationToken)
 	{
 		string trimmed = text.Trim();
-		if (trimmed.Length == 0 || !EmbeddingConfigured) return null;
+		if (trimmed.Length == 0) return null;
 		try
 		{
-			(string baseUrl, string apiKey, string model, int? dimensions) = ResolveConfig();
+			AiEmbeddingSettings embedding = _aiSettings.Read().Embedding;
+			if (!embedding.IsConfigured) return null;
+			(string baseUrl, string apiKey, string model, int? dimensions) =
+				(embedding.BaseUrl, embedding.ApiKey, embedding.Model, embedding.Dimensions);
 			float[] vector = await _embedding.GetEmbeddingAsync(baseUrl, apiKey, model, trimmed, dimensions, cancellationToken).ConfigureAwait(false);
 			return vector.Length == 0 ? null : vector;
 		}
@@ -602,9 +605,9 @@ public sealed class MemoryService : IAsyncDisposable
 		string? fingerprint = null)
 	{
 		if (batch.Count == 0) return 0;
-		if (!EmbeddingConfigured) throw new EmbeddingBatchException("disabled");
 		cancellationToken.ThrowIfCancellationRequested();
 		(string baseUrl, string apiKey, string model, int? dimensions) = ResolveConfig();
+		if (baseUrl.Length == 0 || model.Length == 0) throw new EmbeddingBatchException("disabled");
 		IReadOnlyList<float[]> vectors = await _embedding.GetEmbeddingsAsync(baseUrl, apiKey, model,
 			batch.Select(job => job.Text).ToArray(), dimensions, cancellationToken).ConfigureAwait(false);
 		cancellationToken.ThrowIfCancellationRequested();

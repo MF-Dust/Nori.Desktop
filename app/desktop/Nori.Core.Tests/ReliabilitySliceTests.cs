@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Data.Sqlite;
 using Nori.Core.Configuration;
@@ -13,6 +14,23 @@ namespace Nori.Core.Tests;
 [SuppressMessage("Security", "S5332", Justification = "HTTP 地址是内存中的模拟端点，不会发起网络请求。")]
 public sealed class ReliabilitySliceTests
 {
+	[Fact]
+	public void Float32向量编码保留小端格式并拒绝非有限值()
+	{
+		byte[] encoded = EmbeddingVectorCodec.Encode([1.0f, -2.5f, 0.25f]);
+		float[] decoded = new float[3];
+
+		Assert.True(EmbeddingVectorCodec.TryDecode(encoded, decoded, out int length));
+		Assert.Equal(3, length);
+		Assert.Equal([1.0f, -2.5f, 0.25f], decoded);
+		Assert.Throws<ArgumentException>(() => EmbeddingVectorCodec.Encode([float.NaN]));
+
+		byte[] nonFinite = new byte[sizeof(float)];
+		BinaryPrimitives.WriteInt32LittleEndian(nonFinite, BitConverter.SingleToInt32Bits(float.PositiveInfinity));
+		Assert.False(EmbeddingVectorCodec.TryDecode(nonFinite, new float[1], out int invalidLength));
+		Assert.Equal(0, invalidLength);
+	}
+
 	[Fact]
 	public void Float32向量往返并惰性迁移旧JSON()
 	{

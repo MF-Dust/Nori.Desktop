@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Nori.Core.Embedding;
@@ -14,7 +15,17 @@ public static class EmbeddingVectorCodec
 		for (int index = 0; index < vector.Length; index++)
 		{
 			if (!float.IsFinite(vector[index])) throw new ArgumentException("向量必须全部为有限数", nameof(vector));
-			BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(index * sizeof(float), sizeof(float)), BitConverter.SingleToInt32Bits(vector[index]));
+		}
+
+		ReadOnlySpan<byte> source = MemoryMarshal.AsBytes(vector);
+		if (BitConverter.IsLittleEndian)
+		{
+			source.CopyTo(bytes);
+		}
+		else
+		{
+			for (int index = 0; index < vector.Length; index++)
+				BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(index * sizeof(float), sizeof(float)), BitConverter.SingleToInt32Bits(vector[index]));
 		}
 		return bytes;
 	}
@@ -26,12 +37,17 @@ public static class EmbeddingVectorCodec
 		if (bytes.Length == 0 || bytes.Length % sizeof(float) != 0) return false;
 		int count = bytes.Length / sizeof(float);
 		if (destination.Length < count) return false;
-		for (int index = 0; index < count; index++)
+		if (BitConverter.IsLittleEndian)
 		{
-			float value = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(index * sizeof(float), sizeof(float))));
-			if (!float.IsFinite(value)) return false;
-			destination[index] = value;
+			bytes.CopyTo(MemoryMarshal.AsBytes(destination[..count]));
 		}
+		else
+		{
+			for (int index = 0; index < count; index++)
+				destination[index] = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(index * sizeof(float), sizeof(float))));
+		}
+		for (int index = 0; index < count; index++)
+			if (!float.IsFinite(destination[index])) return false;
 		length = count;
 		return true;
 	}

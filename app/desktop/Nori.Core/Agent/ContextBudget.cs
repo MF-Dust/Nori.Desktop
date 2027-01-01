@@ -129,7 +129,13 @@ public static class ContextBudgeter
 		int historyBudget = Math.Min(normalized.MaxHistoryTokens,
 			Math.Max(0, inputBudget - EstimateTokens(systemPrompt)));
 		IReadOnlyList<ChatMessageInput> messages = BudgetMessages(history, latestUserMessage, historyBudget, normalized.MaxMessageCharacters);
-		int estimated = EstimateTokens(systemPrompt) + messages.Sum(message => EstimateTokens(message.Content));
+		int estimated = EstimateTokens(systemPrompt);
+		bool preservedLatestUserMessage = false;
+		foreach (ChatMessageInput message in messages)
+		{
+			estimated += EstimateTokens(message.Content);
+			if (message.Role == "user" && message.Content == latestUserMessage) preservedLatestUserMessage = true;
+		}
 
 		return new ContextBudgetResult
 		{
@@ -145,8 +151,7 @@ public static class ContextBudgeter
 				bounded.Other),
 			EstimatedInputTokens = estimated,
 			ReservedOutputTokens = normalized.ReservedOutputTokens,
-			PreservedLatestUserMessage = messages.Any(message =>
-				message.Role == "user" && message.Content == latestUserMessage),
+			PreservedLatestUserMessage = preservedLatestUserMessage,
 		};
 	}
 
@@ -245,7 +250,10 @@ public static class ContextBudgeter
 			selected.Add((history.Count, new ChatMessageInput {Role = "user", Content = latestUserMessage}));
 		}
 
-		return selected.OrderBy(item => item.Index).Select(item => item.Message).ToList();
+		selected.Sort(static (left, right) => left.Index.CompareTo(right.Index));
+		List<ChatMessageInput> result = new(selected.Count);
+		foreach ((_, ChatMessageInput message) in selected) result.Add(message);
+		return result;
 	}
 
 	private static string Cap(string value, int limit)

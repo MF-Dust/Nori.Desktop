@@ -49,12 +49,16 @@ public sealed class AccountSession(ConfigStore config)
 	/// 加一个非数字前缀，推断就永远落到字符串那一档。代价是库里的值多两个字节。
 	/// </summary>
 	private const string Guard = "s:";
+	private readonly Lock _changes = new();
 
 	/// <summary>当前账户；未登录时为 null。</summary>
 	public CloudAccount? Current
 	{
 		get
 		{
+			// 从同一个查询快照读取，避免切换账户时混用两次登录的字段。
+			var values = config.GetMany([TokenKey, EmailKey, NameKey, ExpiresKey]);
+			string Read(string key) => Unwrap(ConfigValue.AsStringOr(values.GetValueOrDefault(key), ""));
 			string token = Read(TokenKey);
 			string email = Read(EmailKey);
 			// 两者缺一都视为未登录：只有邮箱没有令牌发不出请求，只有令牌没有邮箱
@@ -81,7 +85,24 @@ public sealed class AccountSession(ConfigStore config)
 	/// 密码，默认展示密码输入会让他们先经历一次失败提交。
 	/// </summary>
 	public SignInMethod LastMethod =>
-		Read(MethodKey) == "password" ? SignInMethod.Password : SignInMethod.Code;
+		Unwrap(config.GetStringOr(MethodKey, "")) == "password" ? SignInMethod.Password : SignInMethod.Code;
+
+	/// <summary>仅在发起请求的会话仍有效时处理响应。锁只覆盖本机操作，不跨网络等待。</summary>
+	internal T? IfCurrent<T>(CloudAccount expected, Func<T> apply) where T : class
+	{
+		lock (_changes) return Current == expected ? apply() : null;
+	}
+
+	/// <summary>注销响应只能清除发起请求的会话，即使中途重新登录的是同一账户。</summary>
+	internal bool ClearIfCurrent(CloudAccount? expected)
+	{
+		lock (_changes)
+		{
+			if (Current != expected) return false;
+			Clear();
+			return true;
+		}
+	}
 
 	/// <summary>
 	/// 登录成功后落盘。
@@ -92,11 +113,17 @@ public sealed class AccountSession(ConfigStore config)
 	/// </summary>
 	public void Save(CloudAccount account, SignInMethod method)
 	{
-		Write(TokenKey, account.Token);
-		Write(EmailKey, account.Email);
-		Write(NameKey, account.Name);
-		Write(ExpiresKey, account.ExpiresAt);
-		Write(MethodKey, method == SignInMethod.Password ? "password" : "code");
+		lock (_changes)
+		{
+			config.SetBatch(new()
+			{
+				[TokenKey] = Wrap(account.Token),
+				[EmailKey] = Wrap(account.Email),
+				[NameKey] = Wrap(account.Name),
+				[ExpiresKey] = Wrap(account.ExpiresAt),
+				[MethodKey] = Wrap(method == SignInMethod.Password ? "password" : "code"),
+			});
+		}
 	}
 
 	/// <summary>
@@ -107,17 +134,22 @@ public sealed class AccountSession(ConfigStore config)
 	/// </summary>
 	public void Clear()
 	{
-		Write(TokenKey, "");
-		Write(EmailKey, "");
-		Write(NameKey, "");
-		Write(ExpiresKey, "");
+		lock (_changes)
+		{
+			config.SetBatch(new()
+			{
+				[TokenKey] = Wrap(""),
+				[EmailKey] = Wrap(""),
+				[NameKey] = Wrap(""),
+				[ExpiresKey] = Wrap(""),
+			});
+		}
 	}
 
-	private void Write(string key, string value) => config.Set(key, new ConfigValue.Text(Guard + value));
+	private static ConfigValue.Text Wrap(string value) => new(Guard + value);
 
-	private string Read(string key)
+	private static string Unwrap(string raw)
 	{
-		string raw = config.GetStringOr(key, "");
 		// 前缀缺失说明这个键不是本类写的（或来自更早的版本）。原样返回而不是当成错误：
 		// 这条路径上唯一的后果是可能被类型推断改写过，而那比读不出来要好。
 		return raw.StartsWith(Guard, StringComparison.Ordinal) ? raw[Guard.Length..] : raw;

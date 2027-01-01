@@ -14,6 +14,7 @@ public sealed record MemoryTransferLimits
 }
 
 /// <summary>nori-memory-v1 的导出文档；仅包含可跨设备迁移的白名单字段。</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MemoryTransferDocument
 {
 	[JsonPropertyName("version")]
@@ -25,11 +26,12 @@ public sealed record MemoryTransferDocument
 	[JsonPropertyName("exported_at")]
 	public string? ExportedAt { get; init; }
 
-	[JsonPropertyName("memories")]
+	[JsonRequired, JsonPropertyName("memories")]
 	public IReadOnlyList<MemoryTransferItem> Memories { get; init; } = [];
 }
 
 /// <summary>导出和导入均允许的记忆字段；永不包含 ID、状态、向量、来源正文或工具数据。</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record MemoryTransferItem
 {
 	[JsonPropertyName("content")]
@@ -193,6 +195,20 @@ public sealed class MemoryTransferException : InvalidOperationException
 		_ => "记忆传输失败",
 	};
 }
+
+/// <summary>导出专用查询结果，不装载向量、访问记录或来源明细。</summary>
+internal sealed record MemoryExportRow(
+	bool Archived,
+	string Content,
+	string Kind,
+	double Importance,
+	double Confidence,
+	string? Tags,
+	string? CanonicalSummary,
+	string? PersonaSummary,
+	string CreatedAt,
+	string UpdatedAt,
+	string Source);
 
 internal sealed record MemoryTransferValidatedItem(
 	int ItemIndex,

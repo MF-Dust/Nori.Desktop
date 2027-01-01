@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Nori.Core.Network;
 
 namespace Nori.Core.Cloud;
 
@@ -166,6 +167,7 @@ public sealed class NoriCloudClient
 	private static readonly JsonSerializerOptions Json = new()
 	{
 		PropertyNameCaseInsensitive = true,
+		AllowDuplicateProperties = false,
 	};
 
 	private readonly HttpClient _http;
@@ -208,18 +210,11 @@ public sealed class NoriCloudClient
 	/// 这个接口对任何邮箱的回应完全一致 —— 服务端刻意不查账户是否存在（见
 	/// <see cref="SignInForm"/>）。所以这里也不要根据回应去推断什么。
 	/// </summary>
-	public async Task<CloudAuthResult> SendCodeAsync(string email, CancellationToken cancel = default)
-	{
-		using HttpResponseMessage response = await PostAsync("/api/nori-auth/code",
-			new() {["email"] = email}, null, cancel);
-		JsonElement body = await ReadAsync(response, cancel);
-
-		if (response.IsSuccessStatusCode)
-		{
-			return new CloudAuthResult {CodeSent = true, Legal = ReadLegal(body)};
-		}
-		return CloudAuthResult.Fail(Describe(response.StatusCode, ErrorCode(body), body));
-	}
+	public Task<CloudAuthResult> SendCodeAsync(string email, CancellationToken cancel = default) =>
+		PostAsync("/api/nori-auth/code", new() {["email"] = email}, null, cancel,
+			static response => response.IsSuccessStatusCode
+				? new CloudAuthResult {CodeSent = true, Legal = ReadLegal(response.Body)}
+				: CloudAuthResult.Fail(Describe(response.StatusCode, ErrorCode(response.Body), response.Body)));
 
 	/// <summary>
 	/// 用验证码登录。
@@ -228,26 +223,20 @@ public sealed class NoriCloudClient
 	/// <see cref="CloudAuthResult.ConsentRequired"/> 之后，取得同意再带着它用**同一个
 	/// 验证码**重提 —— 缺同意那一次服务端不消耗验证码，正是为了这个。
 	/// </summary>
-	public async Task<CloudAuthResult> VerifyCodeAsync(
+	public Task<CloudAuthResult> VerifyCodeAsync(
 		string email, string code,
 		IReadOnlyDictionary<string, string>? accept = null,
-		CancellationToken cancel = default)
-	{
-		using HttpResponseMessage response = await PostAsync("/api/nori-auth/verify",
-			new() {["email"] = email, ["code"] = code}, accept, cancel);
-		return await ReadAuthAsync(response, email, cancel);
-	}
+		CancellationToken cancel = default) =>
+		PostAsync("/api/nori-auth/verify", new() {["email"] = email, ["code"] = code}, accept, cancel,
+			response => ReadAuth(response, email));
 
 	/// <summary>用密码登录。</summary>
-	public async Task<CloudAuthResult> SignInWithPasswordAsync(
+	public Task<CloudAuthResult> SignInWithPasswordAsync(
 		string email, string password,
 		IReadOnlyDictionary<string, string>? accept = null,
-		CancellationToken cancel = default)
-	{
-		using HttpResponseMessage response = await PostAsync("/api/nori-auth/password",
-			new() {["email"] = email, ["password"] = password}, accept, cancel);
-		return await ReadAuthAsync(response, email, cancel);
-	}
+		CancellationToken cancel = default) =>
+		PostAsync("/api/nori-auth/password", new() {["email"] = email, ["password"] = password}, accept, cancel,
+			response => ReadAuth(response, email));
 
 	/// <summary>
 	/// 退出登录，让服务端作废这个会话。
@@ -265,7 +254,7 @@ public sealed class NoriCloudClient
 			request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
 			using HttpResponseMessage response = await SendAsync(request, cancel);
 		}
-		catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+		catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
 		{
 			// 见方法注释：这里没有可做的补救，也不该把它变成用户看得见的失败。
 		}
@@ -280,6 +269,8 @@ public sealed class NoriCloudClient
 	 */
 
 	private const string SavePath = "/api/nori-cloud-save";
+	// 外层响应还包含版本号、保存时间等元信息，不能挤占存档本身的 4 MiB。
+	private const int MaxSaveMetadataBytes = 64 * 1024;
 
 	/// <summary>
 	/// 取云端存档。
@@ -294,45 +285,51 @@ public sealed class NoriCloudClient
 			_baseUrl + SavePath + (metaOnly ? "?meta=1" : ""));
 		request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
 
-		HttpResponseMessage response;
-		try
-		{
-			response = await SendAsync(request, cancel);
-		}
-		catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-		{
-			return new CloudSaveSnapshot {Error = Transport(error)};
-		}
+		int maxBytes = metaOnly ? MaxSaveMetadataBytes : CloudSaveService.MaxBytes + MaxSaveMetadataBytes;
+		return await SendJsonAsync(request, cancel, response => ParseSaveSnapshot(response, metaOnly),
+			static error => new CloudSaveSnapshot {Error = error}, maxBytes);
+	}
 
-		using (response)
+	private static CloudSaveSnapshot ParseSaveSnapshot(JsonReply response, bool metaOnly)
+	{
+		(HttpStatusCode status, JsonElement body, long responseBytes) = response;
+		if (!response.IsSuccessStatusCode)
 		{
-			JsonElement body = await ReadAsync(response, cancel);
-			if (!response.IsSuccessStatusCode)
-			{
-				string code = ErrorCode(body);
-				return new CloudSaveSnapshot
-				{
-					Error = Describe(response.StatusCode, code, body),
-					Expired = IsExpired(code),
-				};
-			}
-			if (!body.TryGetProperty("present", out JsonElement present)
-				|| present.ValueKind != JsonValueKind.True)
-			{
-				return new CloudSaveSnapshot {Present = false};
-			}
+			string code = ErrorCode(body);
 			return new CloudSaveSnapshot
 			{
-				Present = true,
-				Revision = Int(body, "revision"),
-				SavedAt = Str(body, "savedAt"),
-				ReceivedAt = Str(body, "receivedAt"),
-				AppVersion = Str(body, "appVersion"),
-				Bytes = Int(body, "bytes"),
-				Document = ReadDocument(body),
+				Error = Describe(status, code, body),
+				Expired = IsExpired(code),
 			};
 		}
+		if (!body.TryGetProperty("present", out JsonElement present)
+			|| present.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return InvalidSaveResponse(status);
+		if (!present.GetBoolean()) return new CloudSaveSnapshot {Present = false};
+		int revision = Int(body, "revision", -1);
+		if (revision < 0) return InvalidSaveResponse(status);
+
+		// 只有整份响应超过文档上限时才单独计量文档，不信任服务端自报的 bytes。
+		if (!metaOnly && responseBytes > CloudSaveService.MaxBytes
+			&& body.TryGetProperty("document", out JsonElement document)
+			&& Encoding.UTF8.GetByteCount(document.GetRawText()) > CloudSaveService.MaxBytes)
+			return SaveTooLarge();
+
+		return new CloudSaveSnapshot
+		{
+			Present = true,
+			Revision = revision,
+			SavedAt = Str(body, "savedAt"),
+			ReceivedAt = Str(body, "receivedAt"),
+			AppVersion = Str(body, "appVersion"),
+			Bytes = Int(body, "bytes"),
+			Document = metaOnly ? null : ReadDocument(body),
+		};
 	}
+
+	private static CloudSaveSnapshot SaveTooLarge() => new() {Error = "云存档响应超过大小上限，未恢复本机数据"};
+
+	private static CloudSaveSnapshot InvalidSaveResponse(HttpStatusCode status) =>
+		new() {Error = $"云存档响应格式无效（HTTP {(int)status}），请稍后重试"};
 
 	/// <summary>
 	/// 上传一份存档。
@@ -357,45 +354,32 @@ public sealed class NoriCloudClient
 		};
 		request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
 
-		HttpResponseMessage response;
-		try
-		{
-			response = await SendAsync(request, cancel);
-		}
-		catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-		{
-			return new CloudSaveUploadResult {Error = Transport(error)};
-		}
+		return await SendJsonAsync(request, cancel, ParseUpload, static error => new CloudSaveUploadResult {Error = error});
+	}
 
-		using (response)
+	private static CloudSaveUploadResult ParseUpload(JsonReply response)
+	{
+		JsonElement body = response.Body;
+		if (response.StatusCode == HttpStatusCode.Conflict)
 		{
-			JsonElement body = await ReadAsync(response, cancel);
-			if (response.StatusCode == HttpStatusCode.Conflict)
-			{
-				return new CloudSaveUploadResult
-				{
-					Conflict = true,
-					Revision = Int(body, "revision"),
-					SavedAt = Str(body, "savedAt"),
-					Error = "云端已有更新的存档",
-				};
-			}
-			if (!response.IsSuccessStatusCode)
-			{
-				string code = ErrorCode(body);
-				return new CloudSaveUploadResult
-				{
-					Error = Describe(response.StatusCode, code, body),
-					Expired = IsExpired(code),
-				};
-			}
 			return new CloudSaveUploadResult
 			{
-				Ok = true,
+				Conflict = true,
 				Revision = Int(body, "revision"),
 				SavedAt = Str(body, "savedAt"),
+				Error = "云端已有更新的存档",
 			};
 		}
+		if (!response.IsSuccessStatusCode) return Failed(response.StatusCode, ErrorCode(body), body);
+		int revisionNumber = Int(body, "revision", -1);
+		if (revisionNumber < 0)
+			return new CloudSaveUploadResult {Error = "云端未返回有效的存档版本号，请刷新后重试"};
+		return new CloudSaveUploadResult
+		{
+			Ok = true,
+			Revision = revisionNumber,
+			SavedAt = Str(body, "savedAt"),
+		};
 	}
 
 	/// <summary>
@@ -412,23 +396,18 @@ public sealed class NoriCloudClient
 		};
 		request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
 
-		HttpResponseMessage response;
-		try
-		{
-			response = await SendAsync(request, cancel);
-		}
-		catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
-		{
-			return new CloudSaveUploadResult {Error = Transport(error)};
-		}
+		return await SendJsonAsync(request, cancel, ParseDelete, static error => new CloudSaveUploadResult {Error = error});
+	}
 
-		using (response)
-		{
-			JsonElement body = await ReadAsync(response, cancel);
-			return response.IsSuccessStatusCode
-				? new CloudSaveUploadResult {Ok = true}
-				: Failed(response.StatusCode, ErrorCode(body), body);
-		}
+	private static CloudSaveUploadResult ParseDelete(JsonReply response)
+	{
+		JsonElement body = response.Body;
+		if (!response.IsSuccessStatusCode) return Failed(response.StatusCode, ErrorCode(body), body);
+		// 本机据此清零版本号，只有明确的成功回执才能执行。
+		bool confirmed = (body.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind == JsonValueKind.True)
+			|| (body.TryGetProperty("removed", out JsonElement removed) && removed.ValueKind == JsonValueKind.True);
+		return confirmed ? new CloudSaveUploadResult {Ok = true}
+			: new CloudSaveUploadResult {Error = "云端未确认删除存档，请刷新后重试"};
 	}
 
 	private static CloudSaveDocument? ReadDocument(JsonElement body)
@@ -449,12 +428,13 @@ public sealed class NoriCloudClient
 
 	private static string Transport(Exception error) => error switch
 	{
-		TaskCanceledException or TimeoutException => "服务器无响应，请稍后重试",
+		OperationCanceledException or TimeoutException => "服务器无响应，请稍后重试",
 		_ => "网络不可用，请检查网络连接后重试",
 	};
 
-	private static int Int(JsonElement body, string name) =>
-		body.TryGetProperty(name, out JsonElement value) && value.TryGetInt32(out int number) ? number : 0;
+	private static int Int(JsonElement body, string name, int fallback = 0) =>
+		body.ValueKind == JsonValueKind.Object && body.TryGetProperty(name, out JsonElement value)
+			&& value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number) ? number : fallback;
 
 	/// <summary>
 	/// 发一次 POST。
@@ -462,10 +442,10 @@ public sealed class NoriCloudClient
 	/// 收字典而不是匿名对象：匿名对象的属性名由变量名决定，重命名一个局部变量就会
 	/// 悄悄改掉线上的字段名，而编译器不会有任何意见。
 	/// </summary>
-	private async Task<HttpResponseMessage> PostAsync(
+	private async Task<CloudAuthResult> PostAsync(
 		string path, Dictionary<string, object?> body,
 		IReadOnlyDictionary<string, string>? accept,
-		CancellationToken cancel)
+		CancellationToken cancel, Func<JsonReply, CloudAuthResult> parse)
 	{
 		// accept 是可选字段，拼在这里而不是每个调用点各拼一遍。
 		if (accept is {Count: > 0}) body["accept"] = accept;
@@ -473,7 +453,7 @@ public sealed class NoriCloudClient
 		{
 			Content = JsonContent.Create(body),
 		};
-		return await SendAsync(request, cancel);
+		return await SendJsonAsync(request, cancel, parse, CloudAuthResult.Fail);
 	}
 
 	/// <summary>所有云端请求共用安全模式边界，直接调用协调器或托盘也不能绕过。</summary>
@@ -481,13 +461,63 @@ public sealed class NoriCloudClient
 	{
 		if (_networkEnabled?.Invoke() == false)
 			throw new InvalidOperationException("安全模式下已禁用云端网络请求，请退出安全模式后重试");
-		return _http.SendAsync(request, cancel);
+		// 只等响应头，避免 HttpClient 在检查限额之前预先缓冲正文。退出登录无需读取正文。
+		return _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel);
 	}
 
-	private async Task<CloudAuthResult> ReadAuthAsync(
-		HttpResponseMessage response, string email, CancellationToken cancel)
+	private readonly record struct JsonReply(HttpStatusCode StatusCode, JsonElement Body, long Bytes)
 	{
-		JsonElement body = await ReadAsync(response, cancel);
+		public bool IsSuccessStatusCode => (int)StatusCode is >= 200 and < 300;
+	}
+
+	/// <summary>请求和读取正文共用超时预算，在释放文档前解析结果，避免复制整份 JSON。</summary>
+	private async Task<T> SendJsonAsync<T>(
+		HttpRequestMessage request, CancellationToken cancel, Func<JsonReply, T> parse, Func<string, T> fail,
+		long maxBytes = UrlAccessPolicy.MaxResponseBytes)
+	{
+		const string TooLarge = "云端响应超过大小上限，请稍后重试";
+		using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+		deadline.CancelAfter(_http.Timeout);
+		try
+		{
+			using HttpResponseMessage response = await SendAsync(request, deadline.Token);
+			if (!response.IsSuccessStatusCode) maxBytes = Math.Min(maxBytes, UrlAccessPolicy.MaxResponseBytes);
+			if (response.Content.Headers.ContentLength > maxBytes) return fail(TooLarge);
+			await using CappedReadStream stream = new(await response.Content.ReadAsStreamAsync(deadline.Token), maxBytes);
+			string invalid = $"云端响应格式无效（HTTP {(int)response.StatusCode}），请稍后重试";
+			try
+			{
+				using JsonDocument json = await JsonDocument.ParseAsync(stream,
+					new JsonDocumentOptions {AllowDuplicateProperties = false}, deadline.Token);
+				JsonElement body = json.RootElement;
+				if (body.ValueKind != JsonValueKind.Object) return fail(invalid);
+				if (response.IsSuccessStatusCode)
+				{
+					if (ErrorCode(body) is {Length: > 0} code) return fail(Describe(response.StatusCode, code, body));
+					if (body.TryGetProperty("ok", out JsonElement ok) && ok.ValueKind != JsonValueKind.True)
+						return fail(invalid);
+				}
+				return parse(new JsonReply(response.StatusCode, body, stream.Position));
+			}
+			catch (InvalidOperationException) when (stream.Position >= maxBytes)
+			{
+				return fail(TooLarge);
+			}
+			catch (Exception error) when (error is JsonException or InvalidOperationException)
+			{
+				// 不完整的 Unicode 转义可能在读取字符串时才报错。
+				return fail(invalid);
+			}
+		}
+		catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+		{
+			return fail(Transport(error));
+		}
+	}
+
+	private static CloudAuthResult ReadAuth(JsonReply response, string email)
+	{
+		JsonElement body = response.Body;
 		string code = ErrorCode(body);
 
 		if (response.IsSuccessStatusCode)
@@ -579,9 +609,9 @@ public sealed class NoriCloudClient
 	/// <summary>超限要说清楚超了多少 —— 只说「太大了」的话，用户不知道该删掉多少东西。</summary>
 	private static string TooLargeHint(JsonElement body)
 	{
-		if (body.TryGetProperty("bytes", out JsonElement sent) && sent.TryGetInt32(out int bytes)
-			&& body.TryGetProperty("limit", out JsonElement cap) && cap.TryGetInt32(out int limit)
-			&& limit > 0)
+		int bytes = Int(body, "bytes", -1);
+		int limit = Int(body, "limit");
+		if (bytes >= 0 && limit > 0)
 		{
 			return $"存档 {bytes / 1024} KB，超出上限 {limit / 1024} KB。请减少记忆或提醒后重试";
 		}
@@ -591,30 +621,13 @@ public sealed class NoriCloudClient
 	/// <summary>限流的提示要带上大概多久之后能再试，否则用户只能反复点。</summary>
 	private static string RetryHint(JsonElement body)
 	{
-		if (body.TryGetProperty("retryAfter", out JsonElement after)
-			&& after.TryGetInt32(out int seconds) && seconds > 0)
+		int seconds = Int(body, "retryAfter");
+		if (seconds > 0)
 		{
 			int minutes = Math.Max(1, (int)Math.Ceiling(seconds / 60.0));
 			return $"请求过于频繁，请在约 {minutes} 分钟后重试";
 		}
 		return "请求过于频繁，请稍后重试";
-	}
-
-	private static async Task<JsonElement> ReadAsync(HttpResponseMessage response, CancellationToken cancel)
-	{
-		try
-		{
-			string text = await response.Content.ReadAsStringAsync(cancel);
-			if (text.Length == 0) return default;
-			using JsonDocument document = JsonDocument.Parse(text);
-			return document.RootElement.Clone();
-		}
-		catch (Exception error) when (error is JsonException or InvalidOperationException)
-		{
-			// 服务端出错时 nginx 可能回一张 HTML 错误页。解析不了不该变成崩溃 ——
-			// 交给 Describe，它会按状态码给一句能看的说明。
-			return default;
-		}
 	}
 
 	private static string ErrorCode(JsonElement body) => Str(body, "error");
@@ -627,7 +640,11 @@ public sealed class NoriCloudClient
 		}
 		try
 		{
-			return legal.Deserialize<List<LegalDocument>>(Json) ?? [];
+			List<LegalDocument>? documents = legal.Deserialize<List<LegalDocument>>(Json);
+			// 同意必须覆盖整份清单，残缺时不能只提交其中可读的几项。
+			if (documents is null || documents.Any(item => item is null || string.IsNullOrWhiteSpace(item.Key)
+				|| string.IsNullOrWhiteSpace(item.Sha256))) return [];
+			return documents;
 		}
 		catch (JsonException)
 		{

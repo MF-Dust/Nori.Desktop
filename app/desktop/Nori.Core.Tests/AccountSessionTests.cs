@@ -97,6 +97,33 @@ public sealed class AccountSessionTests : IDisposable
 		Assert.True(ConfigStore.IsSensitiveKey(AccountSession.TokenKey));
 	}
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void 切换或清除会话写入中断时保留原账户(bool clear)
+	{
+		_session.Save(Sample(), SignInMethod.Code);
+		string previous = _config.RawValue(AccountSession.TokenKey);
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = """
+				CREATE TEMP TRIGGER fail_session BEFORE UPDATE ON config WHEN NEW.key = 'cloud_account_name'
+				BEGIN SELECT RAISE(ABORT, 'test_session'); END
+				""";
+			command.ExecuteNonQuery();
+		});
+
+		Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+		{
+			if (clear) _session.Clear();
+			else _session.Save(Sample("TEST_ONLY_TOKEN_NEW") with {Email = "second@example.test"}, SignInMethod.Password);
+		});
+		Assert.True(previous == _config.RawValue(AccountSession.TokenKey));
+		Assert.Equal(Sample().Email, _session.Current?.Email);
+		Assert.Equal(SignInMethod.Code, _session.LastMethod);
+	}
+
 	[Fact]
 	public void 退出后读不到账户()
 	{

@@ -67,6 +67,7 @@ public sealed class CloudSyncService(
 {
 	/// <summary>本机最后一次见到的云端版本号。</summary>
 	internal const string RevisionKey = "cloud_save_revision";
+	private const string SessionChanged = "登录会话已变更，已忽略原会话的响应，请刷新云端状态";
 
 	/// <summary>云端现在有什么。动手之前先看这个。</summary>
 	public async Task<CloudSyncStatus> StatusAsync(CancellationToken cancel = default)
@@ -77,6 +78,12 @@ public sealed class CloudSyncService(
 		}
 
 		CloudSaveSnapshot snapshot = await cloud.FetchSaveAsync(account.Token, metaOnly: true, cancel);
+		return session.IfCurrent(account, () => ApplyStatus(account, snapshot))
+			?? new CloudSyncStatus {SignedIn = session.IsSignedIn, Error = SessionChanged};
+	}
+
+	private CloudSyncStatus ApplyStatus(CloudAccount account, CloudSaveSnapshot snapshot)
+	{
 		if (!snapshot.Ok)
 		{
 			// 令牌作废之后本机那份登录记录就是错的，先清掉再答 —— 这一轮的答案里
@@ -92,7 +99,7 @@ public sealed class CloudSyncService(
 			SavedAt = snapshot.SavedAt,
 			AppVersion = snapshot.AppVersion,
 			Bytes = snapshot.Bytes,
-			LocalKnownRevision = KnownRevision,
+			LocalKnownRevision = KnownRevisionFor(config, account.Email),
 		};
 	}
 
@@ -109,7 +116,8 @@ public sealed class CloudSyncService(
 			return new CloudSyncResult {Message = "尚未登录 Nori 账户"};
 		}
 
-		CloudSaveBuild build = saves.Build(ProductVersion.Current);
+		int? revision = overwrite ? null : KnownRevisionFor(config, account.Email);
+		CloudSaveBuild build = saves.Build(ProductVersion.Current, out string json);
 		if (build.Bytes > CloudSaveService.MaxBytes)
 		{
 			// 本机先拦，给得出更具体的原因。服务端也会拦，但那时只知道「超了」。
@@ -121,10 +129,14 @@ public sealed class CloudSyncService(
 			};
 		}
 
-		string json = saves.Serialize(build.Document);
-		CloudSaveUploadResult uploaded = await cloud.UploadSaveAsync(
-			account.Token, json, overwrite ? null : KnownRevision, cancel);
+		if (session.Current != account) return new CloudSyncResult {Message = "登录会话已变更，未上传存档"};
+		CloudSaveUploadResult uploaded = await cloud.UploadSaveAsync(account.Token, json, revision, cancel);
+		return session.IfCurrent(account, () => ApplyBackup(account, build, uploaded))
+			?? new CloudSyncResult {Message = SessionChanged};
+	}
 
+	private CloudSyncResult ApplyBackup(CloudAccount account, CloudSaveBuild build, CloudSaveUploadResult uploaded)
+	{
 		if (uploaded.Conflict)
 		{
 			return new CloudSyncResult
@@ -141,7 +153,7 @@ public sealed class CloudSyncService(
 			return new CloudSyncResult {Message = uploaded.Error, Skipped = build.Skipped};
 		}
 
-		KnownRevision = uploaded.Revision;
+		WriteRevision(config, account.Email, uploaded.Revision);
 		return new CloudSyncResult
 		{
 			Ok = true,
@@ -164,6 +176,12 @@ public sealed class CloudSyncService(
 		}
 
 		CloudSaveSnapshot snapshot = await cloud.FetchSaveAsync(account.Token, metaOnly: false, cancel);
+		return session.IfCurrent(account, () => ApplyRestore(account, snapshot))
+			?? new CloudSyncResult {Message = SessionChanged};
+	}
+
+	private CloudSyncResult ApplyRestore(CloudAccount account, CloudSaveSnapshot snapshot)
+	{
 		if (!snapshot.Ok)
 		{
 			if (snapshot.Expired) DropExpiredSession();
@@ -176,12 +194,9 @@ public sealed class CloudSyncService(
 			return new CloudSyncResult {Message = "云端存档无法解析，可以用本机数据覆盖它"};
 		}
 
-		CloudRestoreResult restored = saves.Restore(snapshot.Document);
+		// 使用发起下载的账户标记本机版本，与恢复内容一起提交，避免下一次上传误报冲突。
+		CloudRestoreResult restored = saves.Restore(snapshot.Document, RevisionValue(account.Email, snapshot.Revision));
 		if (!restored.Succeeded) return new CloudSyncResult {Message = restored.Error};
-
-		// 恢复之后本机这份就等同于云端那一版，版本号要跟上 —— 不跟的话下一次上传
-		// 会拿着旧号去撞，得到一个假的冲突。
-		KnownRevision = snapshot.Revision;
 
 		return new CloudSyncResult
 		{
@@ -205,13 +220,19 @@ public sealed class CloudSyncService(
 		}
 
 		CloudSaveUploadResult removed = await cloud.DeleteSaveAsync(account.Token, cancel);
+		return session.IfCurrent(account, () => ApplyForget(account, removed))
+			?? new CloudSyncResult {Message = SessionChanged};
+	}
+
+	private CloudSyncResult ApplyForget(CloudAccount account, CloudSaveUploadResult removed)
+	{
 		if (!removed.Ok)
 		{
 			if (removed.Expired) DropExpiredSession();
 			return new CloudSyncResult {Message = removed.Error};
 		}
 
-		KnownRevision = 0;
+		WriteRevision(config, account.Email, 0);
 		return new CloudSyncResult {Ok = true, Message = "云端存档已删除。本机数据未改动。"};
 	}
 
@@ -246,15 +267,11 @@ public sealed class CloudSyncService(
 	/// 退出、会话过期都会清掉邮箱，靠「登录时比对上一个邮箱」的做法在 A 退出再 B 登录时
 	/// 会失效，A 的版本号漏给 B：要么误报冲突，要么号码恰好相同时静默覆盖 B 的云端存档。
 	/// </summary>
-	private int KnownRevision
-	{
-		get => KnownRevisionOf(config);
-		set => WriteRevision(config, session.Current?.Email ?? "", value);
-	}
-
 	internal static void WriteRevision(ConfigStore config, string email, int value) =>
-		config.Set(RevisionKey, new ConfigValue.Text(
-			"r" + value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + NormalizeOwner(email)));
+		config.Set(RevisionKey, RevisionValue(email, value));
+
+	private static ConfigValue.Text RevisionValue(string email, int value) =>
+		new("r" + value.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + NormalizeOwner(email));
 
 	private static string NormalizeOwner(string email) => email.Trim().ToLowerInvariant();
 
@@ -270,8 +287,11 @@ public sealed class CloudSyncService(
 	public static int KnownRevisionOf(ConfigStore config)
 	{
 		string? email = new AccountSession(config).Current?.Email;
-		if (email is null) return 0;
+		return email is null ? 0 : KnownRevisionFor(config, email);
+	}
 
+	private static int KnownRevisionFor(ConfigStore config, string email)
+	{
 		string raw = config.GetStringOr(RevisionKey, "");
 		int split = raw.IndexOf(':');
 		if (!raw.StartsWith('r') || split < 0) return 0;

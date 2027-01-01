@@ -189,6 +189,102 @@ public sealed class CloudSyncServiceTests : IDisposable
 
 	// ── 恢复 ────────────────────────────────────────────────────────────────
 
+	[Theory]
+	[InlineData("atom", true)]
+	[InlineData("reminder", true)]
+	[InlineData("preference", true)]
+	[InlineData("revision", true)]
+	[InlineData("commit", true)]
+	[InlineData("preference", false)]
+	public async Task 恢复写入失败时整份回滚且重试只提交一次(string fault, bool includeMemory)
+	{
+		SignIn();
+		CloudSyncService.WriteRevision(_config, _session.Current!.Email, 5);
+		_config.Set("language", new ConfigValue.Text("zh-CN"));
+		List<int> queuedAtRevision = [];
+		using MemoryTransferService transfer = new(_memoryStore,
+			queueEmbedding: _ => queuedAtRevision.Add(CloudSyncService.KnownRevisionOf(_config)));
+		CloudSaveDocument document = new()
+		{
+			Format = CloudSaveDocument.FormatName,
+			Config = new Dictionary<string, string> { ["language"] = "en-US", ["audio_volume"] = "0.6" },
+			Memories = includeMemory ? new MemoryTransferDocument
+			{
+				Format = MemoryTransferService.Format,
+				Memories = [new MemoryTransferItem { Content = "合成测试记忆" }],
+			} : null,
+			Reminders =
+			[
+				new CloudReminder { Id = "first", Content = "合成提醒一", TriggerAt = 4_000_000_000_000 },
+				new CloudReminder { Id = "second", Content = "合成提醒二", TriggerAt = 4_000_000_000_001 },
+			],
+		};
+		string response = JsonSerializer.Serialize(new { present = true, revision = 8, document });
+		using HttpClient http = new(new FakeHandler((HttpStatusCode.OK, response)));
+		CloudSyncService sync = new(new NoriCloudClient(http, "https://example.test"), _session,
+			new CloudSaveService(_config, transfer, _reminders), _config);
+
+		InstallRestoreFault(fault);
+
+		CloudSyncResult failed = await sync.RestoreAsync();
+
+		Assert.False(failed.Ok);
+		Assert.Contains("写入失败", failed.Message);
+		Assert.DoesNotContain("test_", failed.Message);
+		Assert.Equal(0, _memoryStore.GetOverview().Total);
+		Assert.Empty(_memoryStore.GetAtoms());
+		Assert.Empty(_memoryStore.SearchKeyword("合成测试记忆"));
+		Assert.Empty(_memoryStore.SearchAtomKeyword("合成测试记忆"));
+		Assert.Empty(_reminders.List());
+		Assert.Equal("zh-CN", _config.RawValue("language"));
+		Assert.Null(_config.Get("audio_volume"));
+		Assert.Equal(5, CloudSyncService.KnownRevisionOf(_config));
+		Assert.Empty(queuedAtRevision);
+
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = "DROP TRIGGER fail_restore";
+			command.ExecuteNonQuery();
+		});
+		CloudSyncResult retry = await sync.RestoreAsync();
+		Assert.True(retry.Ok);
+		Assert.Contains("偏好 2 项", retry.Message);
+		Assert.True((await sync.RestoreAsync()).Ok);
+		Assert.Equal(includeMemory ? 1 : 0, _memoryStore.GetOverview().Total);
+		Assert.Equal(includeMemory ? 1 : 0, _memoryStore.GetOverview().Atoms);
+		Assert.Equal(2, _reminders.List().Count);
+		Assert.Equal("en-US", _config.RawValue("language"));
+		Assert.Equal("0.6", _config.RawValue("audio_volume"));
+		Assert.Equal(8, CloudSyncService.KnownRevisionOf(_config));
+		if (includeMemory) Assert.Equal(8, Assert.Single(queuedAtRevision));
+		else Assert.Empty(queuedAtRevision);
+	}
+
+	private void InstallRestoreFault(string fault)
+	{
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = fault switch
+			{
+				"atom" => "CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON memory_atoms BEGIN SELECT RAISE(ABORT, 'test_atom'); END",
+				"reminder" => "CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON reminders WHEN NEW.id = 'second' BEGIN SELECT RAISE(ABORT, 'test_reminder'); END",
+				"preference" => "CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON config WHEN NEW.key = 'audio_volume' BEGIN SELECT RAISE(ABORT, 'test_config'); END",
+				"revision" => "CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON config WHEN NEW.key = 'cloud_save_revision' BEGIN SELECT RAISE(ABORT, 'test_revision'); END",
+				// 延迟外键使每条写入都成功，直到提交时才失败。
+				"commit" => """
+					CREATE TEMP TABLE test_parent (id INTEGER PRIMARY KEY);
+					CREATE TEMP TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
+					CREATE TEMP TRIGGER fail_restore AFTER UPDATE ON config WHEN NEW.key = 'cloud_save_revision'
+					BEGIN INSERT INTO test_child VALUES (1); END
+					""",
+				_ => throw new ArgumentOutOfRangeException(nameof(fault)),
+			};
+			command.ExecuteNonQuery();
+		});
+	}
+
 	[Fact]
 	public async Task 云端没有存档时明说()
 	{
@@ -200,6 +296,91 @@ public sealed class CloudSyncServiceTests : IDisposable
 
 		Assert.False(result.Ok);
 		Assert.Contains("还没有", result.Message, StringComparison.Ordinal);
+	}
+
+	[Fact]
+	public async Task 无效的云端版本号不会覆盖已知版本或本机偏好()
+	{
+		SignIn();
+		_config.Set("language", new ConfigValue.Text("zh-CN"));
+		FakeHandler handler = new(
+			(HttpStatusCode.OK, """{"revision":5}"""),
+			(HttpStatusCode.OK, """{"ok":true}"""),
+			(HttpStatusCode.OK, """{"present":true,"revision":"invalid","document":{"format":"nori-cloud-v1","config":{"language":"en-US"}}}"""));
+		CloudSyncService sync = Build(handler);
+
+		Assert.True((await sync.BackupAsync()).Ok);
+		Assert.False((await sync.BackupAsync()).Ok);
+		Assert.Equal(5, CloudSyncService.KnownRevisionOf(_config));
+		Assert.False((await sync.RestoreAsync()).Ok);
+		Assert.Equal(5, CloudSyncService.KnownRevisionOf(_config));
+		Assert.Equal("zh-CN", _config.GetStringOr("language", ""));
+	}
+
+	[Fact]
+	public async Task 下载按存档实际字节数拒绝超限且不改动偏好或版本号()
+	{
+		SignIn();
+		_config.Set("language", new ConfigValue.Text("zh-CN"));
+		string response = JsonSerializer.Serialize(new
+		{
+			present = true,
+			revision = 2,
+			bytes = 1,
+			document = new
+			{
+				format = CloudSaveDocument.FormatName,
+				config = new { language = "en-US" },
+				extra = new string('a', CloudSaveService.MaxBytes),
+			},
+		});
+		CloudSyncService sync = Build(new FakeHandler((HttpStatusCode.OK, response)));
+
+		CloudSyncResult result = await sync.RestoreAsync();
+
+		Assert.False(result.Ok);
+		Assert.Contains("上限", result.Message);
+		Assert.Equal("zh-CN", _config.GetStringOr("language", ""));
+		Assert.Equal(0, CloudSyncService.KnownRevisionOf(_config));
+	}
+
+	[Theory]
+	[InlineData("""{"format":"nori-memory-v1"}""")]
+	[InlineData("""{"format":"unknown","memories":[]}""")]
+	[InlineData("""{"format":"nori-memory-v1","memories":[{"content":"测试","importance":1e999}]}""")]
+	[InlineData("""{"format":"nori-memory-v1","memories":[{"content":"测试","unknown":1}]}""")]
+	[InlineData("""{"format":"nori-memory-v1","memories":[{"content":"第一份","content":"第二份"}]}""")]
+	public async Task 异常嵌套记忆不会覆盖偏好或推进版本(string memories)
+	{
+		SignIn();
+		CloudSyncService.WriteRevision(_config, _session.Current!.Email, 5);
+		_config.Set("language", new ConfigValue.Text("zh-CN"));
+		string body = $$$"""
+			{"present":true,"revision":8,"document":{"format":"nori-cloud-v1",
+			"config":{"language":"en-US"},"memories":{{{memories}}},"reminders":[]}}
+			""";
+		CloudSyncResult result = await Build(new FakeHandler((HttpStatusCode.OK, body))).RestoreAsync();
+
+		Assert.False(result.Ok);
+		Assert.NotEmpty(result.Message);
+		Assert.Equal("zh-CN", _config.RawValue("language"));
+		Assert.Equal(5, CloudSyncService.KnownRevisionOf(_config));
+		Assert.Empty(_memoryStore.GetAll());
+	}
+
+	[Theory]
+	[InlineData("""{"ok":false,"error":"write_failed"}""")]
+	[InlineData("""{"error":"write_failed"}""")]
+	[InlineData("{}")]
+	[InlineData("[]")]
+	[InlineData("")]
+	public async Task 删除响应未确认成功时保留本机版本(string body)
+	{
+		SignIn();
+		CloudSyncService.WriteRevision(_config, _session.Current!.Email, 5);
+		CloudSyncResult result = await Build(new FakeHandler((HttpStatusCode.OK, body))).ForgetAsync();
+		Assert.False(result.Ok);
+		Assert.Equal(5, CloudSyncService.KnownRevisionOf(_config));
 	}
 
 	[Fact]
@@ -451,6 +632,48 @@ public sealed class CloudSyncServiceTests : IDisposable
 		SignInAs("c@d.com");
 
 		Assert.Equal(0, CloudSyncService.KnownRevisionOf(_config));
+	}
+
+	[Theory]
+	[InlineData("backup")]
+	[InlineData("restore")]
+	[InlineData("forget")]
+	[InlineData("expired")]
+	public async Task 请求返回前切换账户时旧响应不能修改新会话和本机存档(string action)
+	{
+		SignInAs("first@example.test");
+		CloudSyncService.WriteRevision(_config, "first@example.test", 5);
+		_config.Set("language", new ConfigValue.Text("zh-CN"));
+		using HttpClient http = new(new TestSupport.HttpTestHandler(_ =>
+		{
+			SignInAs("second@example.test");
+			CloudSyncService.WriteRevision(_config, "second@example.test", 17);
+			return action == "expired"
+				? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+				{
+					Content = new StringContent("""{"error":"not_signed_in"}"""),
+				}
+				: new HttpResponseMessage(HttpStatusCode.OK)
+				{
+					Content = new StringContent("""
+						{"ok":true,"present":true,"revision":6,"removed":true,
+						"document":{"format":"nori-cloud-v1","config":{"language":"en-US"},"reminders":[]}}
+						"""),
+				};
+		}));
+		CloudSyncService sync = new(new NoriCloudClient(http, "https://example.test"), _session, _saves, _config);
+		bool ok = action switch
+		{
+			"backup" => (await sync.BackupAsync()).Ok,
+			"restore" => (await sync.RestoreAsync()).Ok,
+			"forget" => (await sync.ForgetAsync()).Ok,
+			_ => (await sync.StatusAsync()).Ok,
+		};
+
+		Assert.Equal("second@example.test", _session.Current?.Email);
+		Assert.Equal(17, CloudSyncService.KnownRevisionOf(_config));
+		Assert.Equal("zh-CN", _config.RawValue("language"));
+		Assert.False(ok);
 	}
 
 	// ── 客户端遵循的协议值 ──────────────────────────────────────────────────

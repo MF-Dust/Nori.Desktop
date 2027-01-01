@@ -3,6 +3,7 @@ using Nori.Core.Configuration;
 using Nori.Core.Data;
 using Nori.Core.Memory;
 using Nori.Core.Proactive;
+using Nori.Core.Security;
 
 namespace Nori.Core.Tests;
 
@@ -54,6 +55,21 @@ public sealed class CloudSaveServiceTests : IDisposable
 	}
 
 	[Fact]
+	public void 上传复用参与字节计量的存档且遵循UTF8上限()
+	{
+		_memoryStore.AddAggregate("general", "合成记忆");
+		CloudSaveBuild build = _service.Build("测试版本", out string content);
+		Assert.Equal(_service.Serialize(build.Document), content);
+		Assert.Equal(System.Text.Encoding.UTF8.GetByteCount(content), build.Bytes);
+
+		const string prefix = "{\"format\":\"nori-cloud-v1\",\"app_version\":\"";
+		const string suffix = "\"}";
+		string padding = new('a', CloudSaveService.MaxBytes - prefix.Length - suffix.Length - 3);
+		Assert.NotNull(CloudSaveService.Parse(prefix + padding + "中" + suffix));
+		Assert.Null(CloudSaveService.Parse(prefix + padding + "中a" + suffix));
+	}
+
+	[Fact]
 	public void 只打包范围内的配置()
 	{
 		_config.Set("language", new ConfigValue.Text("zh-CN"));
@@ -97,6 +113,44 @@ public sealed class CloudSaveServiceTests : IDisposable
 		Assert.DoesNotContain("tts_api_key", wire, StringComparison.Ordinal);
 		Assert.DoesNotContain("l2d_scale_secret_api_key", wire, StringComparison.Ordinal);
 		Assert.Contains("zh-CN", wire, StringComparison.Ordinal);
+	}
+
+	[Fact]
+	public void 打包只读取同步项且不会触发本机密钥读取或迁移()
+	{
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = """
+				INSERT INTO config (key, value) VALUES
+					('legacy_api_key', 'TEST_ONLY_API_KEY'),
+					('l2d_scale_local_token', 'TEST_ONLY_TOKEN'),
+					('language', 'zh-CN')
+				""";
+			command.ExecuteNonQuery();
+		});
+		CountingKeyStore keys = new();
+		ConfigStore config = new(_database, keys);
+		CloudSaveService service = new(config, _transfer, _reminders, _clock);
+
+		CloudSaveBuild build = service.Build();
+
+		Assert.Equal(0, keys.Reads);
+		Assert.Empty(config.GetSecretIssues());
+		Assert.Equal("TEST_ONLY_API_KEY", config.RawValue("legacy_api_key"));
+		Assert.Equal("zh-CN", Assert.Single(build.Document.Config).Value);
+		Assert.Contains(build.Skipped, reason => reason.Contains("l2d_scale_local_token", StringComparison.Ordinal));
+	}
+
+	private sealed class CountingKeyStore : ISecretKeyStore
+	{
+		public int Reads { get; private set; }
+		public bool IsFileFallback => false;
+		public byte[] LoadOrCreate()
+		{
+			Reads++;
+			throw new InvalidOperationException("打包不应访问密钥库");
+		}
 	}
 
 	[Fact]
@@ -229,6 +283,79 @@ public sealed class CloudSaveServiceTests : IDisposable
 	}
 
 	[Fact]
+	public void 无偏好的存档恢复失败时保留本机数据且不留下部分提醒()
+	{
+		const long future = 4_000_000_000_000;
+		ReminderItem local = _reminders.Add("本机提醒", future);
+		_memoryStore.AddAggregate("general", "本机记忆");
+		_config.Set(CloudSyncService.RevisionKey, new ConfigValue.Text("本机版本记录"));
+		CloudSaveDocument saved = new()
+		{
+			Format = CloudSaveDocument.FormatName,
+			Config = new Dictionary<string, string> { [CloudSyncService.RevisionKey] = "忽略此项" },
+			Reminders =
+			[
+				new CloudReminder { Id = "first", Content = "第一条", TriggerAt = future },
+				new CloudReminder { Id = "first", Content = "同编号重复项", TriggerAt = future },
+				new CloudReminder { Id = "second", Content = "第二条", TriggerAt = future },
+			],
+		};
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = """
+				CREATE TEMP TRIGGER fail_reminder BEFORE INSERT ON reminders WHEN NEW.id = 'second'
+				BEGIN SELECT RAISE(ROLLBACK, 'test_reminder'); END
+				""";
+			command.ExecuteNonQuery();
+		});
+
+		CloudRestoreResult failed = _service.Restore(saved);
+
+		Assert.False(failed.Succeeded);
+		Assert.Equal(0, failed.RemindersAdded);
+		Assert.Equal(local, Assert.Single(_reminders.List()));
+		Assert.Equal("本机记忆", Assert.Single(_memoryStore.GetAll()).Content);
+		Assert.Equal("本机版本记录", _config.RawValue(CloudSyncService.RevisionKey));
+		_database.Locked(connection =>
+		{
+			using var command = connection.CreateCommand();
+			command.CommandText = "DROP TRIGGER fail_reminder";
+			command.ExecuteNonQuery();
+		});
+		CloudRestoreResult retry = _service.Restore(saved);
+		Assert.True(retry.Succeeded);
+		Assert.Equal(2, retry.RemindersAdded);
+		Assert.Equal(0, retry.ConfigApplied);
+		Assert.Equal("第一条", _reminders.Get("first")?.Content);
+		Assert.Equal("本机版本记录", _config.RawValue(CloudSyncService.RevisionKey));
+	}
+
+	[Fact]
+	public void 恢复时提醒来自另一个数据库则两边都不写入()
+	{
+		using Fixture other = new(_clock);
+		CloudSaveService service = new(_config, _transfer, other.Reminders, _clock);
+		CloudSaveDocument saved = new()
+		{
+			Format = CloudSaveDocument.FormatName,
+			Config = new Dictionary<string, string> { ["language"] = "en-US" },
+			Memories = new MemoryTransferDocument
+			{
+				Format = MemoryTransferService.Format,
+				Memories = [new MemoryTransferItem { Content = "合成测试记忆" }],
+			},
+			Reminders = [new CloudReminder { Id = "test", Content = "合成提醒", TriggerAt = 4_000_000_000_000 }],
+		};
+
+		Assert.False(service.Restore(saved).Succeeded);
+		Assert.Empty(_memoryStore.GetAll());
+		Assert.Null(_config.Get("language"));
+		Assert.Empty(_reminders.List());
+		Assert.Empty(other.Reminders.List());
+	}
+
+	[Fact]
 	public void 恢复合并记忆与提醒()
 	{
 		_memoryStore.AddAggregate("factual", "存档里的记忆", kind: MemoryKind.Factual);
@@ -236,7 +363,7 @@ public sealed class CloudSaveServiceTests : IDisposable
 		CloudSaveDocument saved = _service.Build().Document;
 
 		// 换一台「机器」：同一套 schema，空的数据。
-		using Fixture other = new();
+		using Fixture other = new(_clock);
 		CloudRestoreResult result = other.Service.Restore(saved);
 
 		Assert.True(result.Succeeded);
@@ -258,7 +385,7 @@ public sealed class CloudSaveServiceTests : IDisposable
 		_reminders.Add("也只该出现一次", 1_800_000_000_000);
 		CloudSaveDocument saved = _service.Build().Document;
 
-		using Fixture other = new();
+		using Fixture other = new(_clock);
 		other.Service.Restore(saved);
 		CloudRestoreResult again = other.Service.Restore(saved);
 
@@ -280,7 +407,7 @@ public sealed class CloudSaveServiceTests : IDisposable
 	{
 		CloudSaveDocument empty = _service.Build().Document;
 
-		using Fixture other = new();
+		using Fixture other = new(_clock);
 		other.MemoryStore.AddAggregate("factual", "本机自己的记忆", kind: MemoryKind.Factual);
 		other.Reminders.Add("本机自己的提醒", 1_800_000_000_000);
 
@@ -353,6 +480,31 @@ public sealed class CloudSaveServiceTests : IDisposable
 		Assert.NotNull(other.Reminders.Get("future-once"));
 		Assert.Contains("提醒：已过期的一次性提醒，未恢复", result.Skipped);
 		Assert.Empty(other.Reminders.TakeDue(now));
+	}
+
+	[Fact]
+	public void 超出日期范围的提醒不参与恢复且不会触发时间溢出()
+	{
+		long now = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+		CloudSaveDocument saved = new()
+		{
+			Format = CloudSaveDocument.FormatName,
+			Reminders =
+			[
+				new CloudReminder { Id = "too-early", Content = "过早", TriggerAt = long.MinValue, RepeatDaily = true },
+				new CloudReminder { Id = "too-late", Content = "过晚", TriggerAt = long.MaxValue },
+				new CloudReminder { Id = "valid", Content = "有效", TriggerAt = now + 3_600_000L },
+			],
+		};
+
+		using Fixture other = new(_clock);
+		CloudRestoreResult result = other.Service.Restore(saved);
+
+		Assert.Equal(1, result.RemindersAdded);
+		Assert.Null(other.Reminders.Get("too-early"));
+		Assert.Null(other.Reminders.Get("too-late"));
+		Assert.NotNull(other.Reminders.Get("valid"));
+		Assert.Equal(2, result.Skipped.Count(reason => reason.Contains("有效范围", StringComparison.Ordinal)));
 	}
 
 	/// <summary>过期的每日提醒按整天推进到下一个未来时刻，钟点不变，不会一恢复就响。</summary>
@@ -438,6 +590,20 @@ public sealed class CloudSaveServiceTests : IDisposable
 	}
 
 	[Fact]
+	public void 嵌套记忆列表为空值时拒绝整份恢复()
+	{
+		CloudSaveDocument? malformed = CloudSaveService.Parse(
+			"""{"format":"nori-cloud-v1","config":{"language":"en-US"},"memories":{"format":"nori-memory-v1","memories":null},"reminders":[{"id":"future","content":"测试提醒","trigger_at":1800000000000}]}""");
+		Assert.NotNull(malformed);
+
+		CloudRestoreResult result = _service.Restore(malformed);
+
+		Assert.False(result.Succeeded);
+		Assert.Null(_config.Get("language"));
+		Assert.Empty(_reminders.List());
+	}
+
+	[Fact]
 	public void 记忆预览不合法时不写入偏好或提醒()
 	{
 		_config.Set("language", new ConfigValue.Text("zh-CN"));
@@ -508,12 +674,12 @@ public sealed class CloudSaveServiceTests : IDisposable
 		private readonly NoriDatabase _database;
 		private readonly MemoryTransferService _transfer;
 
-		internal Fixture(TimeProvider? clock = null)
+		internal Fixture(TimeProvider clock)
 		{
 			_database = NoriDatabase.Open(_path);
 			Config = new ConfigStore(_database);
 			MemoryStore = new MemoryStore(_database);
-			_transfer = new MemoryTransferService(MemoryStore);
+			_transfer = new MemoryTransferService(MemoryStore, timeProvider: clock);
 			Reminders = new ReminderStore(_database);
 			Service = new CloudSaveService(Config, _transfer, Reminders, clock);
 		}

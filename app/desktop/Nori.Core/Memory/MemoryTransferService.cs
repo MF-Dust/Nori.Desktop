@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 
 namespace Nori.Core.Memory;
 
@@ -62,14 +63,15 @@ public sealed class MemoryTransferService : IDisposable
 		try
 		{
 			DateTimeOffset now = _timeProvider.GetUtcNow();
-			List<MemoryItem> memories = _store.GetAll(int.MaxValue)
-				.Where(item => IsEligibleForTransfer(item, now))
-				.OrderBy(item => item.Id)
-				.ToList();
-			if (memories.Count > _limits.MaxItems) throw new MemoryTransferException(MemoryTransferErrorCategory.TooManyItems);
+			List<MemoryExportRow> memories = _store.ReadTransferRows(now, _limits.MaxItems);
 
 			List<MemoryTransferItem> items = new(memories.Count);
-			foreach (MemoryItem item in memories) items.Add(ToExportItem(item));
+			int archived = 0;
+			foreach (MemoryExportRow item in memories)
+			{
+				items.Add(ToExportItem(item));
+				if (item.Archived) archived++;
+			}
 			string exportedAt = now.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
 			MemoryTransferDocument document = new()
 			{
@@ -81,9 +83,6 @@ public sealed class MemoryTransferService : IDisposable
 			string content = SerializeDocument(document);
 			EnsureByteLimit(content);
 
-			int active = memories.Count(item => item.Status.Equals("active", StringComparison.OrdinalIgnoreCase)
-				|| item.Status.Equals("dormant", StringComparison.OrdinalIgnoreCase));
-			int archived = memories.Count(item => item.Status.Equals("archived", StringComparison.OrdinalIgnoreCase));
 			return new MemoryTransferExport
 			{
 				Document = document,
@@ -92,7 +91,7 @@ public sealed class MemoryTransferService : IDisposable
 				Version = Format,
 				ExportedAt = exportedAt,
 				TotalCount = memories.Count,
-				ActiveCount = active,
+				ActiveCount = memories.Count - archived,
 				ArchivedCount = archived,
 				SanitizedFields =
 				[
@@ -117,26 +116,16 @@ public sealed class MemoryTransferService : IDisposable
 		EnsureNotDisposed();
 		if (string.IsNullOrWhiteSpace(content)) return PreviewFailure(0, 1, MemoryTransferErrorCategory.InvalidJson);
 
-		byte[] utf8;
 		try
 		{
-			utf8 = Utf8.GetBytes(content);
-		}
-		catch (EncoderFallbackException)
-		{
-			return PreviewFailure(0, 1, MemoryTransferErrorCategory.InvalidPayload);
-		}
-		if (utf8.Length > _limits.MaxBytes) return PreviewFailure(0, 1, MemoryTransferErrorCategory.PayloadTooLarge);
-
-		try
-		{
-			using JsonDocument document = JsonDocument.Parse(utf8, new JsonDocumentOptions
+			int payloadBytes = EnsureByteLimit(content);
+			using JsonDocument document = JsonDocument.Parse(content, new JsonDocumentOptions
 			{
 				AllowTrailingCommas = false,
 				CommentHandling = JsonCommentHandling.Disallow,
 				MaxDepth = 16,
 			});
-			return PreviewDocument(document.RootElement);
+			return PreviewDocument(document.RootElement, payloadBytes);
 		}
 		catch (JsonException)
 		{
@@ -163,20 +152,11 @@ public sealed class MemoryTransferService : IDisposable
 	{
 		EnsureNotDisposed();
 		if (!Enum.IsDefined(strategy)) return CommitFailure(MemoryTransferErrorCategory.InvalidPayload);
-		if (!TryTakePreview(previewToken, out PendingPreview? pending, out MemoryTransferErrorCategory tokenError))
-		{
-			return CommitFailure(tokenError);
-		}
 
 		try
 		{
-			if (!Revalidate(pending!)) return CommitFailure(MemoryTransferErrorCategory.RevalidationFailed);
-			MemoryTransferStoreCommit stored = _store.CommitMemoryTransfer(pending!.Items, strategy, _timeProvider.GetUtcNow());
-			foreach (MemoryEmbeddingWorkItem work in stored.EmbeddingWork)
-			{
-				try { _queueEmbedding?.Invoke(work); }
-				catch { /* 写入已提交；后台排队异常不得让令牌重放。 */ }
-			}
+			MemoryTransferStoreCommit stored = _store.CommitMemoryTransfer(TakeValidatedPreview(previewToken), strategy, _timeProvider.GetUtcNow());
+			QueueEmbeddings(stored);
 			return new MemoryTransferCommitResult
 			{
 				Succeeded = true,
@@ -197,6 +177,32 @@ public sealed class MemoryTransferService : IDisposable
 		}
 	}
 
+	/// <summary>云存档只合并新增记忆，提交和向量排队由外层事务的调用方负责。</summary>
+	internal MemoryTransferStoreCommit ApplyPreview(SqliteTransaction transaction, string previewToken)
+	{
+		EnsureNotDisposed();
+		return _store.ApplyMemoryTransfer(transaction, TakeValidatedPreview(previewToken),
+			MemoryTransferConflictStrategy.Skip, _timeProvider.GetUtcNow());
+	}
+
+	private IReadOnlyList<MemoryTransferValidatedItem> TakeValidatedPreview(string? previewToken)
+	{
+		if (!TryTakePreview(previewToken, out PendingPreview? pending, out MemoryTransferErrorCategory tokenError))
+			throw new MemoryTransferException(tokenError);
+		if (!Revalidate(pending!)) throw new MemoryTransferException(MemoryTransferErrorCategory.RevalidationFailed);
+		return pending!.Items;
+	}
+
+	/// <summary>调用方须在整个事务成功提交并释放数据库锁后排队。</summary>
+	internal void QueueEmbeddings(MemoryTransferStoreCommit stored)
+	{
+		foreach (MemoryEmbeddingWorkItem work in stored.EmbeddingWork)
+		{
+			try { _queueEmbedding?.Invoke(work); }
+			catch { /* 写入已提交，后台排队异常不得让令牌重放。 */ }
+		}
+	}
+
 	/// <summary>kind 与规范化摘要组成的稳定 SHA-256；不信任传输文件自带的 hash。</summary>
 	public static string ComputeDedupeHash(string? kind, string content)
 	{
@@ -211,19 +217,6 @@ public sealed class MemoryTransferService : IDisposable
 		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))).ToLowerInvariant();
 	}
 
-	/// <summary>只有活跃、休眠或已归档且未超期、未被替代的记忆可以迁移或参与去重。</summary>
-	internal static bool IsEligibleForTransfer(MemoryItem item, DateTimeOffset now)
-	{
-		if (item.SupersededBy is not null) return false;
-		if (!item.Status.Equals("active", StringComparison.OrdinalIgnoreCase)
-			&& !item.Status.Equals("dormant", StringComparison.OrdinalIgnoreCase)
-			&& !item.Status.Equals("archived", StringComparison.OrdinalIgnoreCase)) return false;
-		if (string.IsNullOrWhiteSpace(item.ExpiresAt)) return true;
-		return DateTimeOffset.TryParse(item.ExpiresAt, CultureInfo.InvariantCulture,
-			DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-			out DateTimeOffset expiresAt) && expiresAt > now;
-	}
-
 	public void Dispose()
 	{
 		if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -235,7 +228,7 @@ public sealed class MemoryTransferService : IDisposable
 		}
 	}
 
-	private MemoryTransferPreview PreviewDocument(JsonElement root)
+	private MemoryTransferPreview PreviewDocument(JsonElement root, int payloadBytes)
 	{
 		if (root.ValueKind != JsonValueKind.Object) throw new MemoryTransferException(MemoryTransferErrorCategory.InvalidPayload);
 		ValidateProperties(root, RootFields, MemoryTransferErrorCategory.InvalidPayload);
@@ -267,7 +260,7 @@ public sealed class MemoryTransferService : IDisposable
 			};
 		}
 
-		HashSet<string> existing = GetExistingHashes(_timeProvider.GetUtcNow());
+		Dictionary<string, long> existing = _store.FindTransferConflicts(items, _timeProvider.GetUtcNow());
 		List<MemoryTransferConflict> conflicts = [];
 		Dictionary<int, MemoryTransferConflictReason> reasons = [];
 		HashSet<string> payloadHashes = new(StringComparer.Ordinal);
@@ -275,13 +268,13 @@ public sealed class MemoryTransferService : IDisposable
 		{
 			MemoryTransferConflictReason? reason = null;
 			if (!payloadHashes.Add(item.DedupeHash)) reason = MemoryTransferConflictReason.DuplicateInPayload;
-			else if (existing.Contains(item.DedupeHash)) reason = MemoryTransferConflictReason.Existing;
+			else if (existing.ContainsKey(item.DedupeHash)) reason = MemoryTransferConflictReason.Existing;
 			if (reason is null) continue;
 			reasons[item.ItemIndex] = reason.Value;
 			conflicts.Add(ToConflict(item, reason.Value));
 		}
 
-		string token = StorePreview(items);
+		string token = StorePreview(items, payloadBytes);
 		return new MemoryTransferPreview
 		{
 			IsValid = true,
@@ -332,7 +325,7 @@ public sealed class MemoryTransferService : IDisposable
 		return new MemoryTransferValidatedItem(itemIndex, content, kind, importance, confidence, tags, canonical, persona, hash);
 	}
 
-	private MemoryTransferItem ToExportItem(MemoryItem item)
+	private MemoryTransferItem ToExportItem(MemoryExportRow item)
 	{
 		if (string.IsNullOrWhiteSpace(item.Content)) throw new MemoryTransferException(MemoryTransferErrorCategory.InvalidItem);
 		string content = item.Content.Trim();
@@ -362,10 +355,10 @@ public sealed class MemoryTransferService : IDisposable
 
 	private bool Revalidate(PendingPreview pending)
 	{
-		if (pending.Items.Count > _limits.MaxItems) return false;
+		// 令牌绑定预览时的原始字节数与只读条目。重新序列化会增加默认字段、摘要哈希和转义字符。
+		if (pending.PayloadBytes > _limits.MaxBytes || pending.Items.Count > _limits.MaxItems) return false;
 		try
 		{
-			List<MemoryTransferItem> items = [];
 			foreach (MemoryTransferValidatedItem item in pending.Items)
 			{
 				ValidateField(item.Content);
@@ -374,19 +367,7 @@ public sealed class MemoryTransferService : IDisposable
 				ValidateField(item.Tags);
 				if (!IsScore(item.Importance) || !IsScore(item.Confidence)
 					|| ComputeDedupeHash(item.Kind, item.CanonicalSummary ?? item.Content) != item.DedupeHash) return false;
-				items.Add(new MemoryTransferItem
-				{
-					Content = item.Content,
-					CanonicalSummary = item.CanonicalSummary,
-					PersonaSummary = item.PersonaSummary,
-					Kind = item.Kind.ToStorage(),
-					Importance = item.Importance,
-					Confidence = item.Confidence,
-					Tags = item.Tags,
-					DedupeHash = item.DedupeHash,
-				});
 			}
-			EnsureByteLimit(SerializeDocument(new MemoryTransferDocument {Version = Format, Format = Format, Memories = items}));
 			return true;
 		}
 		catch (MemoryTransferException)
@@ -395,12 +376,7 @@ public sealed class MemoryTransferService : IDisposable
 		}
 	}
 
-	private HashSet<string> GetExistingHashes(DateTimeOffset now) => _store.GetAll(int.MaxValue)
-		.Where(item => IsEligibleForTransfer(item, now))
-		.Select(item => ComputeDedupeHash(item.Kind, item.CanonicalSummary ?? item.Content))
-		.ToHashSet(StringComparer.Ordinal);
-
-	private string StorePreview(IReadOnlyList<MemoryTransferValidatedItem> items)
+	private string StorePreview(IReadOnlyList<MemoryTransferValidatedItem> items, int payloadBytes)
 	{
 		DateTimeOffset now = _timeProvider.GetUtcNow();
 		lock (_previewGate)
@@ -415,7 +391,7 @@ public sealed class MemoryTransferService : IDisposable
 			string token;
 			do { token = CreateToken(); }
 			while (_previews.ContainsKey(token) || _usedTokens.ContainsKey(token) || _expiredTokens.ContainsKey(token));
-			_previews[token] = new PendingPreview(items.ToArray(), now.Add(_limits.PreviewLifetime));
+			_previews[token] = new PendingPreview(items.ToArray(), payloadBytes, now.Add(_limits.PreviewLifetime));
 			return token;
 		}
 	}
@@ -545,11 +521,14 @@ public sealed class MemoryTransferService : IDisposable
 		}
 	}
 
-	private void EnsureByteLimit(string json)
+	private int EnsureByteLimit(string json)
 	{
 		try
 		{
-			if (Utf8.GetByteCount(json) > _limits.MaxBytes) throw new MemoryTransferException(MemoryTransferErrorCategory.PayloadTooLarge);
+			if (json.Length > _limits.MaxBytes) throw new MemoryTransferException(MemoryTransferErrorCategory.PayloadTooLarge);
+			int bytes = Utf8.GetByteCount(json);
+			if (bytes > _limits.MaxBytes) throw new MemoryTransferException(MemoryTransferErrorCategory.PayloadTooLarge);
+			return bytes;
 		}
 		catch (EncoderFallbackException)
 		{
@@ -672,5 +651,5 @@ public sealed class MemoryTransferService : IDisposable
 		if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(MemoryTransferService));
 	}
 
-	private sealed record PendingPreview(IReadOnlyList<MemoryTransferValidatedItem> Items, DateTimeOffset ExpiresAt);
+	private sealed record PendingPreview(IReadOnlyList<MemoryTransferValidatedItem> Items, int PayloadBytes, DateTimeOffset ExpiresAt);
 }

@@ -1135,6 +1135,41 @@ public sealed class MemoryStore
 		return result;
 	}
 
+	/// <summary>按编号读取迁移所需的列，计数只包含通过有效期检查的记忆。</summary>
+	internal List<MemoryExportRow> ReadTransferRows(DateTimeOffset now, int maxItems) => _database.Locked(connection =>
+	{
+		using SqliteCommand command = connection.CreateCommand();
+		command.CommandText = """
+			SELECT expires_at, status, content, kind, importance, confidence, tags,
+			       canonical_summary, persona_summary, created_at, updated_at, source
+			FROM memories
+			""" + TransferFilter + " ORDER BY id";
+		using SqliteDataReader reader = command.ExecuteReader();
+		List<MemoryExportRow> result = [];
+		while (reader.Read())
+		{
+			if (!WithinTransferLifetime(reader, now)) continue;
+			if (result.Count >= maxItems) throw new MemoryTransferException(MemoryTransferErrorCategory.TooManyItems);
+			result.Add(new MemoryExportRow(
+				Archived: reader.GetString(1).Equals("archived", StringComparison.OrdinalIgnoreCase),
+				Content: reader.GetString(2),
+				Kind: reader.IsDBNull(3) ? "general" : reader.GetString(3),
+				Importance: reader.GetDouble(4),
+				Confidence: reader.IsDBNull(5) ? 0.8 : reader.GetDouble(5),
+				Tags: reader.IsDBNull(6) ? null : reader.GetString(6),
+				CanonicalSummary: reader.IsDBNull(7) ? null : reader.GetString(7),
+				PersonaSummary: reader.IsDBNull(8) ? null : reader.GetString(8),
+				CreatedAt: reader.GetString(9),
+				UpdatedAt: reader.GetString(10),
+				Source: reader.GetString(11)));
+		}
+		return result;
+	});
+
+	/// <summary>预览只查本次载荷的冲突。提交时在写事务内再次查询。</summary>
+	internal Dictionary<string, long> FindTransferConflicts(IReadOnlyList<MemoryTransferValidatedItem> items, DateTimeOffset now) =>
+		_database.Locked(connection => ReadTransferDedupeTargets(connection, null, items, now));
+
 	/// <summary>
 	/// 在同一 SQLite 事务中应用经预览签发的传输条目。
 	/// 父记忆、默认 Atom 和两份 FTS 索引要么一起提交，要么一起回滚；向量队列由调用方在本方法成功返回后处理。
@@ -1144,91 +1179,111 @@ public sealed class MemoryStore
 		MemoryTransferConflictStrategy strategy,
 		DateTimeOffset now)
 	{
-		(List<long> ChangedIds, MemoryTransferStoreCommit Result) applied = _database.Locked(connection =>
+		return _database.Locked(connection =>
 		{
 			using SqliteTransaction transaction = connection.BeginTransaction();
-			try
+			MemoryTransferStoreCommit result = ApplyMemoryTransfer(transaction, items, strategy, now);
+			transaction.Commit();
+			return result;
+		});
+	}
+
+	/// <summary>在调用方持有的事务内复查冲突并写入，提交前不触发向量任务。</summary>
+	internal MemoryTransferStoreCommit ApplyMemoryTransfer(
+		SqliteTransaction transaction,
+		IReadOnlyList<MemoryTransferValidatedItem> items,
+		MemoryTransferConflictStrategy strategy,
+		DateTimeOffset now)
+	{
+		SqliteConnection connection = _database.ConnectionFor(transaction);
+		Dictionary<string, long> existing = ReadTransferDedupeTargets(connection, transaction, items, now,
+			preferNewest: strategy == MemoryTransferConflictStrategy.Overwrite);
+		HashSet<string> payloadHashes = new(StringComparer.Ordinal);
+		List<MemoryTransferConflict> conflicts = [];
+		List<MemoryEmbeddingWorkItem> embeddingWork = [];
+		int added = 0;
+		int updated = 0;
+		int skipped = 0;
+		string timestamp = now.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
+
+		foreach (MemoryTransferValidatedItem item in items)
+		{
+			if (!payloadHashes.Add(item.DedupeHash))
 			{
-				Dictionary<string, long> existing = ReadTransferDedupeTargets(connection, transaction, now);
-				HashSet<string> payloadHashes = new(StringComparer.Ordinal);
-				List<MemoryTransferConflict> conflicts = [];
-				List<MemoryEmbeddingWorkItem> embeddingWork = [];
-				List<long> changedIds = [];
-				int added = 0;
-				int updated = 0;
-				int skipped = 0;
-				string timestamp = now.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture);
+				conflicts.Add(TransferConflict(item, MemoryTransferConflictReason.DuplicateInPayload));
+				skipped++;
+				continue;
+			}
 
-				foreach (MemoryTransferValidatedItem item in items)
+			if (existing.TryGetValue(item.DedupeHash, out long existingId))
+			{
+				conflicts.Add(TransferConflict(item, MemoryTransferConflictReason.Existing));
+				if (strategy == MemoryTransferConflictStrategy.Skip)
 				{
-					if (!payloadHashes.Add(item.DedupeHash))
-					{
-						conflicts.Add(TransferConflict(item, MemoryTransferConflictReason.DuplicateInPayload));
-						skipped++;
-						continue;
-					}
-
-					if (existing.TryGetValue(item.DedupeHash, out long existingId))
-					{
-						conflicts.Add(TransferConflict(item, MemoryTransferConflictReason.Existing));
-						if (strategy == MemoryTransferConflictStrategy.Skip)
-						{
-							skipped++;
-							continue;
-						}
-						if (strategy == MemoryTransferConflictStrategy.Overwrite)
-						{
-							OverwriteTransferAggregate(connection, transaction, existingId, item, timestamp);
-							changedIds.Add(existingId);
-							embeddingWork.Add(new MemoryEmbeddingWorkItem
-							{
-								Id = existingId,
-								UpdatedAt = timestamp,
-								Text = item.CanonicalSummary ?? item.Content,
-							});
-							updated++;
-							continue;
-						}
-					}
-
-					long id = InsertTransferAggregate(connection, transaction, item, timestamp);
-					changedIds.Add(id);
+					skipped++;
+					continue;
+				}
+				if (strategy == MemoryTransferConflictStrategy.Overwrite)
+				{
+					OverwriteTransferAggregate(connection, transaction, existingId, item, timestamp);
 					embeddingWork.Add(new MemoryEmbeddingWorkItem
 					{
-						Id = id,
+						Id = existingId,
 						UpdatedAt = timestamp,
 						Text = item.CanonicalSummary ?? item.Content,
 					});
-					added++;
+					updated++;
+					continue;
 				}
+			}
 
-				transaction.Commit();
-				return (changedIds, new MemoryTransferStoreCommit(added, updated, skipped, conflicts, embeddingWork));
-			}
-			catch
+			long id = InsertTransferAggregate(connection, transaction, item, timestamp);
+			embeddingWork.Add(new MemoryEmbeddingWorkItem
 			{
-				try { transaction.Rollback(); }
-				catch { /* 保留原始写入异常。 */ }
-				throw;
-			}
-		});
-		return applied.Result;
+				Id = id,
+				UpdatedAt = timestamp,
+				Text = item.CanonicalSummary ?? item.Content,
+			});
+			added++;
+		}
+		return new MemoryTransferStoreCommit(added, updated, skipped, conflicts, embeddingWork);
 	}
 
-	private Dictionary<string, long> ReadTransferDedupeTargets(SqliteConnection connection, SqliteTransaction transaction, DateTimeOffset now)
+	private static Dictionary<string, long> ReadTransferDedupeTargets(
+		SqliteConnection connection, SqliteTransaction? transaction, IReadOnlyList<MemoryTransferValidatedItem> items,
+		DateTimeOffset now, bool preferNewest = false)
 	{
+		Dictionary<string, long> result = new(StringComparer.Ordinal);
+		if (items.Count == 0) return result;
+		HashSet<string> remaining = items.Select(item => item.DedupeHash).ToHashSet(StringComparer.Ordinal);
 		using SqliteCommand command = connection.CreateCommand();
 		command.Transaction = transaction;
-		command.CommandText = SelectReconsolidationCandidatesSql; // nosemgrep
+		// 预览只需判断是否重复，覆盖时仍优先选择最近更新的有效记录。
+		command.CommandText = "SELECT expires_at, id, kind, canonical_summary, content FROM memories"
+			+ TransferFilter + (preferNewest ? " ORDER BY updated_at DESC, id DESC" : "");
 		using SqliteDataReader reader = command.ExecuteReader();
-		Dictionary<string, long> result = new(StringComparer.Ordinal);
 		while (reader.Read())
 		{
-			MemoryItem item = ReadRow(reader);
-			if (!MemoryTransferService.IsEligibleForTransfer(item, now)) continue;
-			result.TryAdd(MemoryTransferService.ComputeDedupeHash(item.Kind, item.CanonicalSummary ?? item.Content), item.Id);
+			if (!WithinTransferLifetime(reader, now)) continue;
+			// 与导出、预览一致，空白摘要回退到正文（含制表符和全角空格）。
+			string? summary = reader.IsDBNull(3) ? null : reader.GetString(3);
+			string semantic = string.IsNullOrWhiteSpace(summary) ? reader.GetString(4) : summary;
+			string hash = MemoryTransferService.ComputeDedupeHash(reader.IsDBNull(2) ? null : reader.GetString(2), semantic);
+			if (!remaining.Remove(hash)) continue;
+			result.Add(hash, reader.GetInt64(1));
+			if (remaining.Count == 0) break;
 		}
 		return result;
+	}
+
+	/// <summary>迁移查询第一列为过期时间。保留时区和亚秒精度，格式异常时不迁移。</summary>
+	private static bool WithinTransferLifetime(SqliteDataReader reader, DateTimeOffset now)
+	{
+		if (reader.IsDBNull(0)) return true;
+		string value = reader.GetString(0);
+		return string.IsNullOrWhiteSpace(value) || (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+			DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+			out DateTimeOffset expiresAt) && expiresAt > now);
 	}
 
 	private long InsertTransferAggregate(
@@ -1381,7 +1436,7 @@ public sealed class MemoryStore
 	private const string BaseSelect = "SELECT id, type, content, importance, source, tags, embedding, embedding_blob, created_at, updated_at, kind, canonical_summary, persona_summary, confidence, status, access_count, reinforcement_count, last_accessed_at, last_reinforced_at, ttl_days, expires_at, superseded_by, embedding_fingerprint FROM memories";
 	private const string SelectAllSql = BaseSelect + " ORDER BY importance DESC, id DESC LIMIT $limit";
 	private const string SelectByIdSql = BaseSelect + " WHERE id = $id";
-	private const string SelectReconsolidationCandidatesSql = BaseSelect + " WHERE status IN ('active', 'dormant', 'archived') AND superseded_by IS NULL ORDER BY updated_at DESC, id DESC";
+	private const string TransferFilter = " WHERE superseded_by IS NULL AND status COLLATE NOCASE IN ('active', 'dormant', 'archived')";
 	private const string SelectUnembeddedSql = BaseSelect + """
 		 WHERE id > $afterId
 		   AND status IN ('active', 'dormant')

@@ -237,9 +237,12 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 	/// 批量写入配置。所有更新在单个事务中提交,减少锁竞争。
 	/// 敏感字段先完成加密;密钥库不可用时整个批次失败。
 	/// </summary>
-	public void SetBatch(Dictionary<string, ConfigValue> updates)
+	public void SetBatch(Dictionary<string, ConfigValue> updates) => SetBatch(updates, null);
+
+	/// <summary>关联写入与本批配置共用事务。即使没有配置，也要执行关联写入。</summary>
+	internal void SetBatch(Dictionary<string, ConfigValue> updates, Action<SqliteTransaction>? beforeWrite)
 	{
-		if (updates == null || updates.Count == 0) return;
+		if (updates == null || (updates.Count == 0 && beforeWrite is null)) return;
 
 		// 预先加密所有敏感字段,如果密钥库不可用则提前失败
 		Dictionary<string, string> preparedValues = new(updates.Count, StringComparer.Ordinal);
@@ -255,6 +258,7 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 			using SqliteTransaction transaction = connection.BeginTransaction();
 			try
 			{
+				beforeWrite?.Invoke(transaction);
 				using SqliteCommand command = connection.CreateCommand();
 				command.Transaction = transaction;
 				command.CommandText = """
@@ -278,7 +282,8 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 			}
 			catch
 			{
-				transaction.Rollback();
+				try { transaction.Rollback(); }
+				catch { /* 保留原始写入异常。 */ }
 				throw;
 			}
 		});
@@ -316,7 +321,10 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 	/// <summary>
 	/// 读取所有可用配置。无法解密的敏感值不会被伪装成一个普通字符串返回。
 	/// </summary>
-	public IReadOnlyList<KeyValuePair<string, ConfigValue>> GetAll()
+	public IReadOnlyList<KeyValuePair<string, ConfigValue>> GetAll() => GetWhere(static _ => true);
+
+	/// <summary>在读取值、解析类型和迁移密钥前按键名筛选。筛选函数在数据库锁内运行。</summary>
+	internal IReadOnlyList<KeyValuePair<string, ConfigValue>> GetWhere(Func<string, bool> includeKey)
 	{
 		List<(string Key, string Stored)> rows = _database.Locked(connection =>
 		{
@@ -324,7 +332,11 @@ public sealed class ConfigStore(NoriDatabase database, ISecretKeyStore? keyStore
 			command.CommandText = "SELECT key, value FROM config ORDER BY key";
 			using SqliteDataReader reader = command.ExecuteReader();
 			List<(string Key, string Stored)> values = [];
-			while (reader.Read()) values.Add((reader.GetString(0), reader.GetString(1)));
+			while (reader.Read())
+			{
+				string key = reader.GetString(0);
+				if (includeKey(key)) values.Add((key, reader.GetString(1)));
+			}
 			return values;
 		});
 

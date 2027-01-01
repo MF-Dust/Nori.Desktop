@@ -61,6 +61,75 @@ public sealed class MemoryTransferTests : IDisposable
 	}
 
 	[Fact]
+	public void 只统计仍有效的记忆并按编号导出且超限不截断()
+	{
+		using MemoryTransferService limited = new(_store, new MemoryTransferLimits { MaxItems = 2 }, _clock);
+		_store.AddAggregate("general", "刚过期", expiresAt: _clock.GetUtcNow().ToString("o"));
+		_store.AddAggregate("general", "时间格式损坏", expiresAt: "invalid");
+		_store.AddAggregate("general", "较早", importance: 0.1, embedding: "[0.1,0.2]");
+		_store.AddAggregate("general", "较晚", importance: 0.9, expiresAt: _clock.GetUtcNow().AddDays(1).ToString("o"));
+
+		MemoryTransferExport export = limited.ExportResult();
+		Assert.Equal(["较早", "较晚"], export.Document.Memories.Select(item => item.Content));
+		_store.AddAggregate("general", "超限");
+		MemoryTransferException error = Assert.Throws<MemoryTransferException>(() => limited.ExportResult());
+		Assert.Equal(MemoryTransferErrorCategory.TooManyItems, error.Category);
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData(" \t　")]
+	public void 空白摘要按正文去重且导出后重新导入不重复(string summary)
+	{
+		_store.AddAggregate("general", "合成记忆", canonicalSummary: summary);
+		MemoryTransferPreview preview = _service.Preview(_service.ExportResult().Content);
+		Assert.True(preview.IsValid);
+		Assert.Equal(1, preview.ConflictCount);
+
+		MemoryTransferCommitResult result = _service.Commit(preview.PreviewToken);
+		Assert.True(result.Succeeded);
+		Assert.Equal(1, result.SkippedCount);
+		Assert.Single(_store.GetAll());
+	}
+
+	[Fact]
+	public void 预览后有新重复项时提交重新选择最新的有效记忆()
+	{
+		MemoryItem older = _store.AddAggregate("general", "第一条", canonicalSummary: "同一摘要", embedding: "[0.1,0.2]");
+		MemoryTransferPreview preview = _service.Preview(CreateDocument(
+			new MemoryTransferItem { Content = "替换", CanonicalSummary = "同一摘要" },
+			new MemoryTransferItem { Content = "已过期" }));
+		Assert.Equal(1, preview.ConflictCount);
+		MemoryItem newer = _store.AddAggregate("general", "第二条", canonicalSummary: "同一摘要");
+		MemoryItem expired = _store.AddAggregate("general", "已过期", expiresAt: _clock.GetUtcNow().ToString("o"));
+
+		MemoryTransferCommitResult commit = _service.Commit(preview.PreviewToken, MemoryTransferConflictStrategy.Overwrite);
+
+		Assert.True(commit.Succeeded);
+		Assert.Equal(1, commit.UpdatedCount);
+		Assert.Equal(1, commit.AddedCount);
+		Assert.Equal("第一条", _store.Get(older.Id)!.Content);
+		Assert.Equal("替换", _store.Get(newer.Id)!.Content);
+		Assert.NotNull(_store.Get(expired.Id)!.ExpiresAt);
+	}
+
+	[Fact]
+	public void 预览按实际UTF8大小限制多字节正文并拒绝无效编码()
+	{
+		const string content = """{"version":"nori-memory-v1","memories":[{"content":"合成记忆"}]}""";
+		int bytes = System.Text.Encoding.UTF8.GetByteCount(content);
+		using MemoryTransferService exact = new(_store, new MemoryTransferLimits { MaxBytes = bytes }, _clock);
+		using MemoryTransferService smaller = new(_store, new MemoryTransferLimits { MaxBytes = bytes - 1 }, _clock);
+
+		MemoryTransferPreview preview = exact.Preview(content);
+		Assert.True(preview.IsValid);
+		Assert.True(exact.Commit(preview.PreviewToken).Succeeded);
+		Assert.Equal("合成记忆", Assert.Single(_store.GetAll()).Content);
+		Assert.Equal(MemoryTransferErrorCategory.PayloadTooLarge, Assert.Single(smaller.Preview(content).Errors).Category);
+		Assert.Equal(MemoryTransferErrorCategory.InvalidPayload, Assert.Single(exact.Preview("\ud800").Errors).Category);
+	}
+
+	[Fact]
 	public void 预览严格校验UTF8边界分数和未知字段且不写库()
 	{
 		MemoryTransferService limited = new(_store, new MemoryTransferLimits {MaxFieldBytes = 4, MaxBytes = 512}, _clock);
@@ -196,6 +265,28 @@ public sealed class MemoryTransferTests : IDisposable
 		Assert.Equal(1, duplicate.AddedCount);
 		Assert.Equal(1, duplicate.SkippedCount);
 		Assert.Equal(3, _store.GetAll().Count);
+	}
+
+	[Fact]
+	public void 外层事务回滚后不能重放已消费的预览令牌()
+	{
+		List<MemoryEmbeddingWorkItem> queued = [];
+		using MemoryTransferService service = new(_store, timeProvider: _clock, queueEmbedding: queued.Add);
+		MemoryTransferPreview preview = service.Preview(CreateDocument(new MemoryTransferItem { Content = "回滚测试" }));
+		Assert.NotNull(preview.PreviewToken);
+		_database.Locked(connection =>
+		{
+			using var transaction = connection.BeginTransaction();
+			MemoryTransferStoreCommit applied = service.ApplyPreview(transaction, preview.PreviewToken);
+			Assert.Equal(1, applied.AddedCount);
+			transaction.Rollback();
+		});
+
+		MemoryTransferCommitResult replay = service.Commit(preview.PreviewToken);
+		Assert.False(replay.Succeeded);
+		Assert.Equal(MemoryTransferErrorCategory.PreviewAlreadyUsed, Assert.Single(replay.Errors).Category);
+		Assert.Equal(0, _store.GetOverview().Total);
+		Assert.Empty(queued);
 	}
 
 	[Fact]

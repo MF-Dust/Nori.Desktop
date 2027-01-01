@@ -53,6 +53,9 @@ public sealed class SignInCoordinator(
 
 		if (result.ConsentRequired)
 		{
+			if (result.Legal.Count == 0)
+				return new Windows.SignInOutcome {Ok = false, Error = "服务端未提供完整的条款清单，请稍后重试"};
+
 			/*
 			 * 服务端把码留着了，所以这里可以取得同意后原样重提。
 			 *
@@ -72,12 +75,6 @@ public sealed class SignInCoordinator(
 
 			Dictionary<string, string> accept = new(StringComparer.Ordinal);
 			foreach (LegalDocument document in result.Legal) accept[document.Key] = document.Sha256;
-			if (accept.Count == 0)
-			{
-				// 服务端说缺同意却没给清单。带着空的 accept 重提只会再被拒一次，
-				// 变成一个点不动的按钮，所以在这里就说清楚。
-				return new Windows.SignInOutcome {Ok = false, Error = "服务端未提供条款清单，请稍后重试"};
-			}
 			result = await AttemptAsync(state, accept, cancel);
 		}
 
@@ -121,7 +118,7 @@ public sealed class SignInCoordinator(
 	{
 		CloudAccount? account = session.Current;
 		if (account is not null) await cloud.SignOutAsync(account.Token, cancel);
-		session.Clear();
+		if (!session.ClearIfCurrent(account)) return;
 		logger?.Write(LogSource.Backend, "info", "云端账户已退出");
 	}
 

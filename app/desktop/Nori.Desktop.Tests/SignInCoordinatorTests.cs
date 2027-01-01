@@ -33,6 +33,7 @@ public sealed class SignInCoordinatorTests : IDisposable
 	private sealed class FakeHandler(params (HttpStatusCode Status, string Body)[] replies) : HttpMessageHandler
 	{
 		private int _index;
+		public Action? BeforeReply { get; set; }
 
 		public List<string> Bodies { get; } = [];
 		public List<string> Paths { get; } = [];
@@ -42,6 +43,7 @@ public sealed class SignInCoordinatorTests : IDisposable
 		{
 			Paths.Add(request.RequestUri?.AbsolutePath ?? "");
 			Bodies.Add(request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken));
+			BeforeReply?.Invoke();
 			(HttpStatusCode status, string body) = replies[Math.Min(_index++, replies.Length - 1)];
 			return new HttpResponseMessage(status)
 			{
@@ -193,11 +195,14 @@ public sealed class SignInCoordinatorTests : IDisposable
 	///
 	/// 那样只会再被拒一次，用户看到的是一个点了没反应的按钮。
 	/// </summary>
-	[Fact]
-	public async Task 没有文档清单时不重试()
+	[Theory]
+	[InlineData("""{"error":"consent_required"}""")]
+	[InlineData("""{"error":"consent_required","legal":[{"key":"tos","sha256":"aaa"},null]}""")]
+	[InlineData("""{"error":"consent_required","legal":[{"key":"tos"}]}""")]
+	public async Task 文档清单不完整时不弹窗也不重试(string body)
 	{
-		FakeHandler handler = new((HttpStatusCode.Forbidden, """{"error":"consent_required"}"""));
-		(SignInCoordinator coordinator, _) = Build(handler, _ => Task.FromResult(true));
+		FakeHandler handler = new((HttpStatusCode.Forbidden, body));
+		(SignInCoordinator coordinator, _) = Build(handler, _ => throw new InvalidOperationException("不应询问用户"));
 
 		SignInOutcome outcome = await coordinator.SubmitAsync(State(SignInMethod.Code, codeSent: true));
 
@@ -253,6 +258,20 @@ public sealed class SignInCoordinatorTests : IDisposable
 
 		Assert.Null(session.Current);
 		Assert.Equal("/api/nori-auth/sign-out", handler.Paths[^1]);
+	}
+
+	[Fact]
+	public async Task 注销响应晚于重新登录时保留同一账户的新会话()
+	{
+		FakeHandler handler = new((HttpStatusCode.OK, "{}"));
+		(SignInCoordinator coordinator, AccountSession session) = Build(handler, _ => Task.FromResult(true));
+		CloudAccount account = new() {Email = "test@example.test", Token = "TEST_ONLY_TOKEN_OLD"};
+		session.Save(account, SignInMethod.Code);
+		handler.BeforeReply = () => session.Save(account with {Token = "TEST_ONLY_TOKEN_NEW"}, SignInMethod.Code);
+
+		await coordinator.SignOutAsync();
+
+		Assert.Equal("TEST_ONLY_TOKEN_NEW", session.Current?.Token);
 	}
 
 	/// <summary>没登录时点退出不该发请求，也不该抛。</summary>

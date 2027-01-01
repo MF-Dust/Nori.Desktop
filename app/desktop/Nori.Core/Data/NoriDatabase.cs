@@ -148,6 +148,12 @@ public sealed class NoriDatabase : IDisposable
 		lock (_gate) action(_connection);
 	}
 
+	/// <summary>多个存储共用事务时，拒绝在其他数据库的连接上写入。</summary>
+	internal SqliteConnection ConnectionFor(SqliteTransaction transaction) =>
+		ReferenceEquals(transaction.Connection, _connection)
+			? _connection
+			: throw new InvalidOperationException("写入事务与本机数据库不匹配");
+
 	/// <summary>
 	/// 执行不返回结果的 SQL (可含多条语句)
 	/// </summary>

@@ -2,6 +2,8 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Nori.Core.Cloud;
+using Nori.Core.Network;
+using Nori.Core.Tests.TestSupport;
 
 namespace Nori.Core.Tests;
 
@@ -71,6 +73,175 @@ public sealed class NoriCloudClientTests
 		}
 		await client.SignOutAsync("TEST_ONLY_TOKEN");
 		Assert.Empty(handler.Requests);
+	}
+
+	[Fact]
+	public async Task 没有声明长度的超限元信息也会中断读取()
+	{
+		using StringContent body = new(JsonSerializer.Serialize(new { present = true, extra = new string('x', 80 * 1024) }));
+		body.Headers.ContentLength = null;
+		Assert.Null(body.Headers.ContentLength);
+		using HttpTestHandler handler = new(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = body });
+		CloudSaveSnapshot snapshot = await Client(handler).FetchSaveAsync("TEST_ONLY_TOKEN", metaOnly: true);
+		Assert.False(snapshot.Ok);
+		Assert.Contains("上限", snapshot.Error);
+	}
+
+	[Fact]
+	public async Task 文档恰好四MiB时外层元信息不占用文档限额()
+	{
+		const string empty = """{"format":"nori-cloud-v1","extra":""}""";
+		string document = empty.Insert(empty.Length - 2, new string('x', CloudSaveService.MaxBytes - empty.Length));
+		FakeHandler handler = new((HttpStatusCode.OK, $$"""{"present":true,"revision":1,"document":{{document}}}"""));
+
+		CloudSaveSnapshot snapshot = await Client(handler).FetchSaveAsync("TEST_ONLY_TOKEN");
+
+		Assert.True(snapshot.Ok);
+		Assert.Equal(CloudSaveDocument.FormatName, snapshot.Document?.Format);
+	}
+
+	[Fact]
+	public async Task 云存档元信息请求不返回附带的存档正文()
+	{
+		FakeHandler handler = new((HttpStatusCode.OK,
+			"""{"present":true,"revision":3,"document":{"format":"nori-cloud-v1","config":{"language":"zh-CN"}}}"""));
+		CloudSaveSnapshot snapshot = await Client(handler).FetchSaveAsync("TEST_ONLY_TOKEN", metaOnly: true);
+
+		Assert.True(snapshot.Ok);
+		Assert.True(snapshot.Present);
+		Assert.Equal(3, snapshot.Revision);
+		Assert.Null(snapshot.Document);
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("[]")]
+	[InlineData("非 JSON")]
+	[InlineData("""{"present":"yes"}""")]
+	[InlineData("""{"present":true,"revision":1,"savedAt":"\uD800"}""")]
+	[InlineData("""{"present":true,"revision":1,"revision":2}""")]
+	public async Task 云存档格式异常时明确报告请求失败(string body)
+	{
+		FakeHandler handler = new((HttpStatusCode.OK, body));
+		CloudSaveSnapshot snapshot = await Client(handler).FetchSaveAsync("TEST_ONLY_TOKEN");
+
+		Assert.False(snapshot.Ok);
+		Assert.Null(snapshot.Document);
+	}
+
+	// 记录底层实际消耗量，防止 HttpClient 在应用检查限额前已缓冲整个响应。
+	private sealed class MeasuredStream(byte[] data) : MemoryStream(data)
+	{
+		public long Consumed { get; private set; }
+
+		protected override void Dispose(bool disposing)
+		{
+			if (CanRead) Consumed = Position;
+			base.Dispose(disposing);
+		}
+	}
+
+	[Theory]
+	[InlineData("verify", true)]
+	[InlineData("verify", false)]
+	[InlineData("code", false)]
+	[InlineData("upload", false)]
+	[InlineData("delete", false)]
+	[InlineData("error", false)]
+	[InlineData("sign-out", false)]
+	public async Task 普通云响应按实际读取量限流且退出不读取正文(string operation, bool declared)
+	{
+		const int limit = (int)UrlAccessPolicy.MaxResponseBytes;
+		using MeasuredStream stream = new(Encoding.UTF8.GetBytes("""{"ok":true,"revision":3}""".PadRight(limit + 4096)));
+		using StreamContent content = new(stream);
+		if (!declared) content.Headers.ContentLength = null;
+		HttpStatusCode status = operation == "error" ? HttpStatusCode.BadGateway : HttpStatusCode.OK;
+		using HttpClient http = new(new HttpTestHandler(_ => new HttpResponseMessage(status) { Content = content }));
+		NoriCloudClient client = new(http, "https://example.test");
+		if (operation == "sign-out")
+		{
+			await client.SignOutAsync("TEST_ONLY_TOKEN");
+			Assert.Equal(0, stream.Consumed);
+			return;
+		}
+
+		string error = operation switch
+		{
+			"code" => (await client.SendCodeAsync("test@example.test")).Error,
+			"upload" => (await client.UploadSaveAsync("TEST_ONLY_TOKEN", "{}", 0)).Error,
+			"delete" => (await client.DeleteSaveAsync("TEST_ONLY_TOKEN")).Error,
+			"error" => (await client.FetchSaveAsync("TEST_ONLY_TOKEN")).Error,
+			_ => (await client.VerifyCodeAsync("test@example.test", "123456")).Error,
+		};
+		Assert.Equal(declared ? 0 : limit + 1, stream.Consumed);
+		Assert.Contains("上限", error);
+	}
+
+	[Fact]
+	public async Task 普通云响应恰好达到上限仍可解析()
+	{
+		string body = """{"ok":true,"revision":3}""".PadRight((int)UrlAccessPolicy.MaxResponseBytes);
+		CloudSaveUploadResult result = await Client(new FakeHandler((HttpStatusCode.OK, body)))
+			.UploadSaveAsync("TEST_ONLY_TOKEN", "{}", 0);
+		Assert.True(result.Ok);
+		Assert.Equal(3, result.Revision);
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("[]")]
+	[InlineData("<html>错误</html>")]
+	[InlineData("""{"ok":false,"error":"write_failed"}""")]
+	[InlineData("""{"error":"write_failed"}""")]
+	public async Task 发码和删除收到异常成功响应时明确报告失败(string body)
+	{
+		NoriCloudClient client = Client(new FakeHandler((HttpStatusCode.OK, body)));
+		CloudAuthResult sent = await client.SendCodeAsync("test@example.test");
+		Assert.False(sent.CodeSent);
+		Assert.NotEmpty(sent.Error);
+		CloudSaveUploadResult removed = await client.DeleteSaveAsync("TEST_ONLY_TOKEN");
+		Assert.False(removed.Ok);
+		Assert.NotEmpty(removed.Error);
+	}
+
+	[Fact]
+	public async Task 认证响应超过上限时不会抛出或无界缓冲()
+	{
+		string body = "{\"ok\":true,\"padding\":\""
+			+ new string('x', (int)UrlAccessPolicy.MaxResponseBytes) + "\"}";
+		FakeHandler handler = new((HttpStatusCode.OK, body));
+
+		CloudAuthResult result = await Client(handler).VerifyCodeAsync("a@b.com", "123456");
+
+		Assert.False(result.Ok);
+		Assert.NotEmpty(result.Error);
+	}
+
+	private sealed class WaitingStream : MemoryStream
+	{
+		public bool Started { get; private set; }
+
+		public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			Started = true;
+			await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+			return 0;
+		}
+	}
+
+	[Fact]
+	public async Task 收到响应头后读取正文仍受请求超时限制()
+	{
+		using WaitingStream stream = new();
+		using HttpClient http = new(new HttpTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+		{
+			Content = new StreamContent(stream),
+		})) { Timeout = TimeSpan.FromMilliseconds(250) };
+		NoriCloudClient client = new(http, "https://example.test");
+		CloudSaveUploadResult result = await client.DeleteSaveAsync("TEST_ONLY_TOKEN").WaitAsync(TimeSpan.FromSeconds(5));
+		Assert.True(stream.Started);
+		Assert.False(result.Ok);
+		Assert.Contains("无响应", result.Error);
 	}
 
 	[Fact]

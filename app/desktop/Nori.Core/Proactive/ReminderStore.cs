@@ -104,7 +104,18 @@ public sealed class ReminderStore(NoriDatabase database)
 		bool repeatDaily,
 		string timezone,
 		string? recurrenceJson,
-		string? createdAt)
+		string? createdAt) => database.Locked(connection =>
+			AddExact(connection, null, id, content, triggerAt, repeatDaily, timezone, recurrenceJson, createdAt));
+
+	/// <summary>恢复时与记忆、偏好共用写事务。</summary>
+	internal bool AddExact(
+		SqliteTransaction transaction, string id, string content, long triggerAt, bool repeatDaily,
+		string timezone, string? recurrenceJson, string? createdAt) =>
+		AddExact(database.ConnectionFor(transaction), transaction, id, content, triggerAt, repeatDaily, timezone, recurrenceJson, createdAt);
+
+	private static bool AddExact(
+		SqliteConnection connection, SqliteTransaction? transaction, string id, string content,
+		long triggerAt, bool repeatDaily, string timezone, string? recurrenceJson, string? createdAt)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		string now = UtcNowText();
@@ -113,25 +124,24 @@ public sealed class ReminderStore(NoriDatabase database)
 			? "{\"type\":\"daily\"}"
 			: recurrenceJson;
 
-		return database.Locked(connection =>
-		{
-			using SqliteCommand command = connection.CreateCommand();
-			// INSERT OR IGNORE：id 撞上说明本机已经有这条，恢复不该覆盖它。
-			command.CommandText = """
-				INSERT OR IGNORE INTO reminders
-					(id, content, trigger_at, repeat_daily, created_at, status, timezone, recurrence_json, updated_at)
-				VALUES ($id, $content, $trigger_at, $repeat_daily, $created_at, 'pending', $timezone, $recurrence_json, $updated_at)
-				""";
-			command.Parameters.AddWithValue("$id", id);
-			command.Parameters.AddWithValue("$content", content);
-			command.Parameters.AddWithValue("$trigger_at", triggerAt);
-			command.Parameters.AddWithValue("$repeat_daily", repeatDaily ? 1 : 0);
-			command.Parameters.AddWithValue("$created_at", created);
-			command.Parameters.AddWithValue("$timezone", string.IsNullOrWhiteSpace(timezone) ? "UTC" : timezone);
-			command.Parameters.AddWithValue("$recurrence_json", (object?)storedRecurrence ?? DBNull.Value);
-			command.Parameters.AddWithValue("$updated_at", now);
-			return command.ExecuteNonQuery() > 0;
-		});
+		using SqliteCommand command = connection.CreateCommand();
+		command.Transaction = transaction;
+		// 只忽略同一编号的重复项，其余约束失败时让整个事务回滚。
+		command.CommandText = """
+			INSERT INTO reminders
+				(id, content, trigger_at, repeat_daily, created_at, status, timezone, recurrence_json, updated_at)
+			VALUES ($id, $content, $trigger_at, $repeat_daily, $created_at, 'pending', $timezone, $recurrence_json, $updated_at)
+			ON CONFLICT(id) DO NOTHING
+			""";
+		command.Parameters.AddWithValue("$id", id);
+		command.Parameters.AddWithValue("$content", content);
+		command.Parameters.AddWithValue("$trigger_at", triggerAt);
+		command.Parameters.AddWithValue("$repeat_daily", repeatDaily ? 1 : 0);
+		command.Parameters.AddWithValue("$created_at", created);
+		command.Parameters.AddWithValue("$timezone", string.IsNullOrWhiteSpace(timezone) ? "UTC" : timezone);
+		command.Parameters.AddWithValue("$recurrence_json", (object?)storedRecurrence ?? DBNull.Value);
+		command.Parameters.AddWithValue("$updated_at", now);
+		return command.ExecuteNonQuery() > 0;
 	}
 
 	/// <summary>读取一条提醒，终态也会返回，供用户操作前检查状态。</summary>

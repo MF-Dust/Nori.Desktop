@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Data.Sqlite;
 using Nori.Core.Configuration;
 using Nori.Core.Memory;
 using Nori.Core.Proactive;
@@ -41,6 +42,7 @@ public sealed class CloudSaveService(
 
 	private static readonly JsonSerializerOptions Json = new()
 	{
+		AllowDuplicateProperties = false,
 		DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
 		WriteIndented = false,
 	};
@@ -52,28 +54,24 @@ public sealed class CloudSaveService(
 	///
 	/// <paramref name="appVersion"/> 写进文档，出问题时用来定位是哪个版本产出的。
 	/// </summary>
-	public CloudSaveBuild Build(string appVersion = "")
+	public CloudSaveBuild Build(string appVersion = "") => Build(appVersion, out _);
+
+	/// <summary>上传直接复用计量时生成的 JSON，避免重复序列化整份存档。</summary>
+	internal CloudSaveBuild Build(string appVersion, out string content)
 	{
 		List<string> skipped = [];
 
-		Dictionary<string, string> scoped = new(StringComparer.Ordinal);
-		foreach ((string key, ConfigValue value) in config.GetAll())
+		// 动态模型键也必须先排除敏感后缀，打包不得触发本机密钥读取或迁移。
+		bool IncludeKey(string key)
 		{
-			if (!CloudSaveScope.IncludesConfigWithModelSuffix(key)) continue;
-			/*
-			 * 白名单之外还要再挡一道敏感键。
-			 *
-			 * 两者本该不相交（白名单里一个密钥都没有，CloudSaveScopeTests 有一条专门
-			 * 扫这件事），但这里是数据真正离开本机的最后一个点：多一道判断的代价是
-			 * 一次字符串比较，漏一个的代价是把密钥发上云。
-			 */
-			if (ConfigStore.IsSensitiveKey(key))
-			{
-				skipped.Add($"{key}：敏感字段，不上传");
-				continue;
-			}
-			scoped[key] = value.ToStorage();
+			if (!CloudSaveScope.IncludesConfigWithModelSuffix(key)) return false;
+			if (!ConfigStore.IsSensitiveKey(key)) return true;
+			skipped.Add($"{key}：敏感字段，不上传");
+			return false;
 		}
+		Dictionary<string, string> scoped = new(StringComparer.Ordinal);
+		foreach ((string key, ConfigValue value) in config.GetWhere(IncludeKey))
+			scoped[key] = value.ToStorage();
 
 		MemoryTransferDocument? memoryDocument = null;
 		int memoryCount = 0;
@@ -119,10 +117,11 @@ public sealed class CloudSaveService(
 			Reminders = packed,
 		};
 
+		content = Serialize(document);
 		return new CloudSaveBuild
 		{
 			Document = document,
-			Bytes = Encoding.UTF8.GetByteCount(Serialize(document)),
+			Bytes = Encoding.UTF8.GetByteCount(content),
 			ConfigCount = scoped.Count,
 			MemoryCount = memoryCount,
 			ReminderCount = packed.Count,
@@ -141,7 +140,8 @@ public sealed class CloudSaveService(
 	/// </summary>
 	public static CloudSaveDocument? Parse(string? content)
 	{
-		if (string.IsNullOrWhiteSpace(content)) return null;
+		if (string.IsNullOrWhiteSpace(content) || content.Length > MaxBytes || Encoding.UTF8.GetByteCount(content) > MaxBytes)
+			return null;
 		CloudSaveDocument? document;
 		try
 		{
@@ -161,6 +161,8 @@ public sealed class CloudSaveService(
 	private const int MaxSkillsConfigBytes = 64 * 1024;
 
 	private const long DayMs = 24L * 60 * 60 * 1000;
+	private static readonly long MinReminderTriggerAt = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+	private static readonly long MaxReminderTriggerAt = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
 
 	/// <summary>期望是布尔的配置基名。恢复到一台全新机器时本机没有现值可比，所以要有一份自己的表。</summary>
 	private static readonly HashSet<string> BooleanKeys = new(StringComparer.Ordinal)
@@ -187,17 +189,19 @@ public sealed class CloudSaveService(
 	/// 配置覆盖，记忆与提醒合并。合并的理由见类型注释。
 	///
 	/// **先校验、后写入。** 配置、记忆预览、提醒都先在内存里过一遍并定下要做什么，
-	/// 全部走完才开始写；存档本身残缺（集合为 null）时一个字也不写。各库之间没有
-	/// 跨服务事务，所以写入阶段按「最可能失败的先写」排：记忆 → 提醒 → 配置。
+	/// 全部走完才开始写。记忆、提醒和偏好在同一事务中提交，失败时一起回滚。
 	/// </summary>
-	public CloudRestoreResult Restore(CloudSaveDocument? document)
+	public CloudRestoreResult Restore(CloudSaveDocument? document) => Restore(document, null);
+
+	/// <summary>同步时将本机版本记录一并提交。它只来自调用方，不从存档配置中读取。</summary>
+	internal CloudRestoreResult Restore(CloudSaveDocument? document, ConfigValue.Text? localRevision)
 	{
 		if (document is null || document.Format != CloudSaveDocument.FormatName)
 		{
 			return new CloudRestoreResult { Succeeded = false, Error = "存档格式不正确，未做任何改动" };
 		}
 		// 存档来自网络，反序列化可以给出 null 集合；放到写入中途才踩到就会留下半份。
-		if (document.Config is null || document.Reminders is null)
+		if (document.Config is null || document.Reminders is null || document.Memories is { Memories: null })
 		{
 			return new CloudRestoreResult { Succeeded = false, Error = "存档内容不完整，未做任何改动" };
 		}
@@ -205,7 +209,7 @@ public sealed class CloudSaveService(
 		List<string> skipped = [];
 
 		// ── 校验阶段：只读 ──────────────────────────────────────────────────
-		List<(string Key, ConfigValue Value)> configPlan = [];
+		Dictionary<string, ConfigValue> configPlan = new(StringComparer.Ordinal);
 		foreach ((string key, string raw) in document.Config)
 		{
 			// 存档是从网络上来的，里面的键不能信。范围与敏感判断在这里再走一遍。
@@ -219,23 +223,24 @@ public sealed class CloudSaveService(
 				skipped.Add($"{key}：{reason}，已忽略");
 				continue;
 			}
-			configPlan.Add((key, value));
+			configPlan.Add(key, value);
 		}
 
 		string? memoryToken = null;
-		if (document.Memories is { } incoming && incoming.Memories.Count > 0)
+		if (document.Memories is { } incoming)
 		{
-			// 走 MemoryTransferService 自己的预览提交两段式，沿用它的校验与去重。
-			// 这里只预览；提交留到写入阶段。
+			// 空列表也要检查版本。溢出的 JSON 数值反序列化后可能为无穷大，不能再次序列化。
+			const string InvalidMemory = "存档里的记忆没有通过校验，未做任何改动";
+			if (incoming.Memories.Any(item => (item?.Importance is double importance && !double.IsFinite(importance))
+				|| (item?.Confidence is double confidence && !double.IsFinite(confidence))))
+				return new CloudRestoreResult { Succeeded = false, Error = InvalidMemory, Skipped = skipped };
+
 			MemoryTransferPreview preview = memories.Preview(JsonSerializer.Serialize(incoming, Json));
 			if (!preview.IsValid || preview.PreviewToken is null)
 			{
-				return new CloudRestoreResult { Succeeded = false, Error = "存档里的记忆没有通过校验，未做任何改动", Skipped = skipped };
+				return new CloudRestoreResult { Succeeded = false, Error = InvalidMemory, Skipped = skipped };
 			}
-			else
-			{
-				memoryToken = preview.PreviewToken;
-			}
+			memoryToken = preview.PreviewToken;
 		}
 
 		long nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
@@ -245,6 +250,11 @@ public sealed class CloudSaveService(
 			if (item is null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Content))
 			{
 				skipped.Add("提醒：缺少 id 或内容，已忽略一条");
+				continue;
+			}
+			if (item.TriggerAt < MinReminderTriggerAt || item.TriggerAt > MaxReminderTriggerAt)
+			{
+				skipped.Add("提醒：触发时间超出有效范围，已忽略一条");
 				continue;
 			}
 			// 本机已有的一律以本机为准，不碰：更新会重置触发时间、清掉推迟与领取状态，
@@ -269,37 +279,36 @@ public sealed class CloudSaveService(
 		}
 
 		// ── 写入阶段 ────────────────────────────────────────────────────────
-		int added = 0;
-		int skippedMemories = 0;
-		if (memoryToken is not null)
-		{
-			MemoryTransferCommitResult commit = memories.Commit(memoryToken);
-			if (commit.Succeeded)
-			{
-				added = commit.AddedCount;
-				skippedMemories = commit.SkippedCount;
-			}
-			else
-			{
-				return new CloudRestoreResult { Succeeded = false, Error = "记忆写入失败，未恢复偏好或提醒", Skipped = skipped };
-			}
-		}
-
+		int configApplied = configPlan.Count;
+		if (localRevision is not null) configPlan.Add(CloudSyncService.RevisionKey, localRevision);
+		MemoryTransferStoreCommit? committed = null;
 		int remindersAdded = 0;
-		foreach ((CloudReminder item, long triggerAt) in reminderPlan)
+		void ApplyRelated(SqliteTransaction transaction)
 		{
-			if (reminders.AddExact(item.Id!, item.Content!, triggerAt,
-				item.RepeatDaily, item.Timezone ?? "UTC", item.RecurrenceJson, item.CreatedAt)) remindersAdded++;
+			if (memoryToken is not null) committed = memories.ApplyPreview(transaction, memoryToken);
+			foreach ((CloudReminder item, long triggerAt) in reminderPlan)
+			{
+				if (reminders.AddExact(transaction, item.Id!, item.Content!, triggerAt,
+					item.RepeatDaily, item.Timezone ?? "UTC", item.RecurrenceJson, item.CreatedAt)) remindersAdded++;
+			}
 		}
 
-		foreach ((string key, ConfigValue value) in configPlan) config.Set(key, value);
+		try
+		{
+			config.SetBatch(configPlan, memoryToken is not null || reminderPlan.Count > 0 ? ApplyRelated : null);
+		}
+		catch (Exception error) when (error is SqliteException or InvalidOperationException)
+		{
+			return new CloudRestoreResult { Succeeded = false, Error = "存档写入失败，未做任何改动，请重试", Skipped = skipped };
+		}
+		if (committed is not null) memories.QueueEmbeddings(committed);
 
 		return new CloudRestoreResult
 		{
 			Succeeded = true,
-			ConfigApplied = configPlan.Count,
-			MemoriesAdded = added,
-			MemoriesSkipped = skippedMemories,
+			ConfigApplied = configApplied,
+			MemoriesAdded = committed?.AddedCount ?? 0,
+			MemoriesSkipped = committed?.SkippedCount ?? 0,
 			RemindersAdded = remindersAdded,
 			Skipped = skipped,
 		};

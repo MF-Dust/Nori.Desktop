@@ -17,9 +17,8 @@ public sealed class GoogleGenAiAdapter(HttpClient httpClient) : IModelCatalogAda
 		string apiKey,
 		CancellationToken cancellationToken = default)
 	{
-		string endpoint = FormatEndpoint(baseUrl, "models");
-
-		using HttpRequestMessage request = new(HttpMethod.Get, ChatEndpoint.CreateHttpUri(endpoint));
+		Uri endpoint = ChatEndpoint.ModelCatalogUri(baseUrl);
+		using HttpRequestMessage request = new(HttpMethod.Get, endpoint);
 		request.Headers.Add("x-goog-api-key", apiKey);
 		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
@@ -99,19 +98,5 @@ public sealed class GoogleGenAiAdapter(HttpClient httpClient) : IModelCatalogAda
 			return trimmed["models/".Length..];
 		}
 		return trimmed;
-	}
-
-	private static string FormatEndpoint(string baseUrl, string path)
-	{
-		baseUrl = baseUrl.Trim().TrimEnd('/');
-		if (baseUrl.Length == 0) throw new ChatException("Base URL 不能为空");
-
-		if (path == "models")
-		{
-			if (baseUrl.EndsWith("/models", StringComparison.OrdinalIgnoreCase)) return baseUrl;
-			return $"{baseUrl}/models";
-		}
-
-		return $"{baseUrl}/{path}";
 	}
 }

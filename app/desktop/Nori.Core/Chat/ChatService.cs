@@ -171,8 +171,7 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 	{
 		using SqliteCommand command = connection.CreateCommand();
 		command.CommandText = "SELECT id, role, content, created_at FROM chat_messages ORDER BY id ASC";
-		using SqliteDataReader reader = command.ExecuteReader();
-		return (IReadOnlyList<ChatMessage>)ReadMessages(reader);
+		return (IReadOnlyList<ChatMessage>)ReadMessages(command);
 	});
 
 	/// <summary>
@@ -196,53 +195,45 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 		if (beforeId > 0) command.Parameters.AddWithValue("$before", beforeId);
 		if (excludeToolFeedback) command.Parameters.AddWithValue("$feedbackPrefix", "【系统工具执行反馈 -%");
 		if (limit > 0) command.Parameters.AddWithValue("$limit", limit);
-		using SqliteDataReader reader = command.ExecuteReader();
-		List<ChatMessage> messages = ReadMessages(reader);
-		messages.Reverse();
-		return (IReadOnlyList<ChatMessage>)messages;
+		return (IReadOnlyList<ChatMessage>)ReadMessages(command, reverse: true);
 	});
 
 	/// <summary>按游标读取 Reflection 首批聊天；暂停恢复所需的尾部在同一数据库锁内读取。</summary>
 	internal (IReadOnlyList<ChatMessage> Pending, long NewestAssistantId, IReadOnlyList<ChatMessage> RecoveryTail)
 		GetReflectionHistory(long cursor, bool includeRecovery) => _database.Locked(connection =>
 	{
+		const int batchSize = 64;
 		List<ChatMessage> pending;
 		using (SqliteCommand command = connection.CreateCommand())
 		{
-			command.CommandText = "SELECT id, role, content, created_at FROM chat_messages WHERE id > $cursor ORDER BY id ASC LIMIT 64";
+			command.CommandText = "SELECT id, role, content, created_at FROM chat_messages WHERE id > $cursor ORDER BY id ASC LIMIT $limit";
 			command.Parameters.AddWithValue("$cursor", cursor);
-			using SqliteDataReader reader = command.ExecuteReader();
-			pending = ReadMessages(reader);
+			command.Parameters.AddWithValue("$limit", batchSize);
+			pending = ReadMessages(command);
 		}
 
-		long newestAssistantId = cursor;
-		List<ChatMessage> recoveryTail = [];
-		if (includeRecovery && pending.Count > 0)
+		if (!includeRecovery) return (pending, cursor, []);
+		long firstBatchAssistantId = pending.LastOrDefault(message => message.Role == "assistant")?.Id ?? cursor;
+		// 首批已读到末尾时，无需再次查询最新助手消息。
+		if (pending.Count < batchSize) return (pending, firstBatchAssistantId, []);
+		long newestAssistantId = firstBatchAssistantId;
+		using (SqliteCommand command = connection.CreateCommand())
 		{
-			using (SqliteCommand command = connection.CreateCommand())
-			{
-				command.CommandText = "SELECT MAX(id) FROM chat_messages WHERE id > $cursor AND role = 'assistant'";
-				command.Parameters.AddWithValue("$cursor", cursor);
-				if (command.ExecuteScalar() is long id) newestAssistantId = id;
-			}
-
-			long firstBatchAssistantId = pending.LastOrDefault(message => message.Role == "assistant")?.Id ?? cursor;
-			if (newestAssistantId > firstBatchAssistantId)
-			{
-				using SqliteCommand command = connection.CreateCommand();
-				command.CommandText = "SELECT id, role, content, created_at FROM chat_messages WHERE id > $first AND id <= $newest ORDER BY id DESC LIMIT 8";
-				command.Parameters.AddWithValue("$first", firstBatchAssistantId);
-				command.Parameters.AddWithValue("$newest", newestAssistantId);
-				using SqliteDataReader reader = command.ExecuteReader();
-				recoveryTail = ReadMessages(reader);
-				recoveryTail.Reverse();
-			}
+			command.CommandText = "SELECT MAX(id) FROM chat_messages WHERE id > $last AND role = 'assistant'";
+			command.Parameters.AddWithValue("$last", pending[^1].Id);
+			if (command.ExecuteScalar() is long id) newestAssistantId = id;
 		}
-		return (pending, newestAssistantId, recoveryTail);
+		if (newestAssistantId == firstBatchAssistantId) return (pending, newestAssistantId, []);
+		using SqliteCommand tail = connection.CreateCommand();
+		tail.CommandText = "SELECT id, role, content, created_at FROM chat_messages WHERE id > $first AND id <= $newest ORDER BY id DESC LIMIT 8";
+		tail.Parameters.AddWithValue("$first", firstBatchAssistantId);
+		tail.Parameters.AddWithValue("$newest", newestAssistantId);
+		return (pending, newestAssistantId, ReadMessages(tail, reverse: true));
 	});
 
-	private static List<ChatMessage> ReadMessages(SqliteDataReader reader)
+	private static List<ChatMessage> ReadMessages(SqliteCommand command, bool reverse = false)
 	{
+		using SqliteDataReader reader = command.ExecuteReader();
 		List<ChatMessage> messages = [];
 		while (reader.Read())
 		{
@@ -254,6 +245,7 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 				CreatedAt = reader.GetString(3),
 			});
 		}
+		if (reverse) messages.Reverse();
 		return messages;
 	}
 
@@ -426,10 +418,7 @@ public sealed class ChatService(HttpClient httpClient, NoriDatabase database, Co
 		command.CommandText = "SELECT id, role, content, created_at FROM chat_messages WHERE id > $after ORDER BY id DESC LIMIT $limit";
 		command.Parameters.AddWithValue("$after", afterId);
 		command.Parameters.AddWithValue("$limit", Math.Max(1, limit));
-		using SqliteDataReader reader = command.ExecuteReader();
-		List<ChatMessage> messages = ReadMessages(reader);
-		messages.Reverse();
-		return (IReadOnlyList<ChatMessage>)messages;
+		return (IReadOnlyList<ChatMessage>)ReadMessages(command, reverse: true);
 	});
 
 	/// <summary>

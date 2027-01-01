@@ -249,7 +249,7 @@ public sealed class SkillsSettingsViewModel : SettingsPageViewModelBase
 			SettingsJson.String(result, "name"),
 			SettingsJson.String(result, "description"),
 			SettingsJson.String(result, "category", "productivity"),
-			ReadStrings(result, "tools"));
+			SettingsJson.Strings(result, "tools"));
 	}
 
 	/// <summary>确认本地导入。启用状态由用户选择。</summary>
@@ -307,7 +307,7 @@ public sealed class SkillsSettingsViewModel : SettingsPageViewModelBase
 		JsonElement? exported = SettingsJson.TryParse(raw);
 		if (exported is not { } document) return skill;
 		string instructions = SettingsJson.String(document, "instructions", skill.Instructions);
-		return skill with {Instructions = instructions, Tools = ReadStrings(document, "tools", skill.Tools)};
+		return skill with {Instructions = instructions, Tools = SettingsJson.Strings(document, "tools", skill.Tools)};
 	}
 
 	/// <summary>创建一个新的技能草稿。</summary>
@@ -371,28 +371,13 @@ public sealed class SkillsSettingsViewModel : SettingsPageViewModelBase
 			SettingsJson.String(item, "author"),
 			SettingsJson.String(item, "version", "1.0.0"),
 			SettingsJson.String(item, "icon", "sparkles"),
-			ReadStrings(item, "tags"),
+			SettingsJson.Strings(item, "tags"),
 			SettingsJson.String(item, "category", "productivity"),
 			SettingsJson.String(item, "instructions"),
 			marketplace ? false : SettingsJson.Bool(item, "enabled", true),
 			SettingsJson.String(item, "source", marketplace ? "market" : "custom"),
-			ReadStrings(item, "tools"),
+			SettingsJson.Strings(item, "tools"),
 			SettingsJson.Long(item, "installedAt"),
 			SettingsJson.NullableString(item, "url"));
-	}
-
-	private static IReadOnlyList<string> ReadStrings(JsonElement value, string name, IReadOnlyList<string>? fallback = null)
-	{
-		JsonElement array = SettingsJson.Property(value, name);
-		if (array.ValueKind != JsonValueKind.Array) return fallback ?? [];
-		return array.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString() ?? "").Where(item => item.Length > 0).ToArray();
-	}
-
-	private static bool TryValidateHttpUrl(string? value, out string normalized)
-	{
-		normalized = value?.Trim() ?? "";
-		return Uri.TryCreate(normalized, UriKind.Absolute, out Uri? uri)
-			&& uri.Scheme is "http" or "https"
-			&& uri.Host.Length > 0;
 	}
 }

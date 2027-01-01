@@ -88,6 +88,25 @@ public class LlmAdapterTests
 		Assert.DoesNotContain("embedding-001", models);
 	}
 
+	[Theory]
+	[InlineData(LlmProvider.OpenAi, "/responses/")]
+	[InlineData(LlmProvider.OpenAiResponses, "/chat/completions")]
+	[InlineData(LlmProvider.OpenAiResponses, "/RESPONSES")]
+	[InlineData(LlmProvider.Anthropic, "/messages")]
+	[InlineData(LlmProvider.Google, "/models/")]
+	public async Task 模型目录支持完整端点且不重复追加路径(LlmProvider provider, string suffix)
+	{
+		using HttpTestHandler handler = new(_ => new HttpResponseMessage(HttpStatusCode.OK)
+		{
+			Content = new StringContent("""{"data":[{"id":"model"}],"models":[{"name":"models/model"}]}""")
+		});
+		using HttpClient client = new(handler);
+		IModelCatalogAdapter adapter = ChatClientFactory.CreateModelCatalogAdapter(provider, client);
+		IReadOnlyList<string> models = await adapter.FetchModelsAsync("https://example.test/v1" + suffix, "key");
+		Assert.Equal("model", Assert.Single(models));
+		Assert.Equal("https://example.test/v1/models", handler.LastUri?.ToString());
+	}
+
 	[Fact]
 	public async Task 模型目录响应有大小上限且错误正文不外泄()
 	{

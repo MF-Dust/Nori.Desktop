@@ -14,16 +14,16 @@ public sealed record TtsSynthesizeOptions
 	/// <summary>
 	/// 合成时的情绪倾向 (如 happy/sad/angry 或短描述)。
 	///
-	/// 可选：由 AI 回复或全局情绪状态自动推断，不为 null 时支持的
-	/// Provider (如 IndexTTS-2) 会映射为情感控制参数；其余 Provider 忽略。
+	/// 可选：由 AI 回复或全局情绪状态自动推断，不为 null 时 IndexTTS-2 映射为情感控制参数，
+	/// OpenAI Realtime 写入朗读指令；其余 Provider 忽略。
 	/// </summary>
 	public string? EmotionText { get; init; }
 }
 
 /// <summary>
-/// TTS 提供商接口: 云端合成返回音频字节 (mp3/wav 由端点决定)
+/// TTS 提供商接口: 云端合成返回音频字节 (mp3/wav 由端点或适配器封装决定)
 ///
-/// 后端化后仅保留云端/HTTP 路径; 浏览器 Web Speech 与浏览器 Edge-TTS 已移除。
+/// 后端化后仅保留云端 HTTP/WebSocket 路径; 浏览器 Web Speech 与浏览器 Edge-TTS 已移除。
 /// </summary>
 public interface ITtsProvider
 {

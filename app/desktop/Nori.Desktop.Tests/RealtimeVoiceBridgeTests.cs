@@ -9,6 +9,7 @@ using Nori.Desktop.Settings;
 using System.Text.Json;
 using Avalonia.Input;
 using Nori.Core.Configuration;
+using Nori.Core.Voice;
 using Nori.Core.Voice.Realtime;
 using Nori.Core.Voice.Stt;
 using Nori.Desktop.Audio;
@@ -94,6 +95,7 @@ public partial class BridgeCommandsTests
 		Assert.Equal(new ConfigValue.Text(""), _config.Get(RealtimeVoiceSettings.LanguageKey));
 		Assert.Equal("speaker-2", _config.GetStringOr(RealtimeVoiceSettings.OutputDeviceKey, ""));
 		JsonElement voice = JsonSerializer.SerializeToElement(_runtime.BuildSnapshot(), BridgeJson.Options).GetProperty("voice");
+		Assert.Equal(OpenAiTtsProvider.DefaultRealtimeModel, voice.GetProperty("ttsModel").GetString());
 		Assert.Equal("realtime", voice.GetProperty("realtimeSttMode").GetString());
 		Assert.Equal("gpt-live-transcribe", voice.GetProperty("realtimeSttModel").GetString());
 		Assert.Equal("whisper-1", voice.GetProperty("realtimeBatchModel").GetString());
@@ -104,6 +106,27 @@ public partial class BridgeCommandsTests
 		Assert.Equal("realtime", _config.GetStringOr(RealtimeVoiceSettings.SttModeKey, ""));
 		await Assert.ThrowsAsync<InvalidOperationException>(() => commands.InvokeAsync(main, "settings_update_voice",
 			Args(new { realtimeSttMode = "unknown" })));
+	}
+
+	[Fact]
+	public void VoiceProviderDefaultsMigrateOpenAiRealtimeModelAndVoices()
+	{
+		(string baseUrl, string model, string voice) = VoiceSettingsPage.ProviderDefaults(
+			"openai", "https://api.openai.com/v1", "tts-1", "nova");
+		Assert.Equal("https://api.openai.com/v1", baseUrl);
+		Assert.Equal(OpenAiTtsProvider.DefaultRealtimeModel, model);
+		Assert.Equal("marin", voice);
+
+		Assert.Equal("ballad", VoiceSettingsPage.ProviderDefaults("openai", "", "gpt-4o-mini-tts", "fable").Voice);
+		Assert.Equal("cedar", VoiceSettingsPage.ProviderDefaults("openai", "", "tts-1-hd", "onyx").Voice);
+		Assert.Equal("nova", VoiceSettingsPage.ProviderDefaults("openai", "", "compatible-tts", "nova").Voice);
+
+		(string _, string geminiModel, string geminiVoice) = VoiceSettingsPage.ProviderDefaults(
+			"gemini", "", OpenAiTtsProvider.DefaultRealtimeModel, "marin");
+		Assert.Equal("gemini-3.1-flash-tts-preview", geminiModel);
+		Assert.Equal("Kore", geminiVoice);
+		Assert.Equal("male-qn-qingse", VoiceSettingsPage.ProviderDefaults(
+			"minimax", "", OpenAiTtsProvider.DefaultRealtimeModel, "marin").Voice);
 	}
 
 	[Fact]
@@ -271,10 +294,16 @@ public partial class BridgeCommandsTests
 			Assert.Equal("高级语音设置", AutomationProperties.GetName(advanced));
 			var advancedSection = Assert.Single(page.Sections, section => section.IsCollapsible);
 			Assert.Contains(advancedSection.Fields, field => field.Key == "realtimeLanguage");
+			var voiceFields = page.Sections.SelectMany(section => section.Fields).ToArray();
+			Assert.Contains("Realtime", Assert.Single(voiceFields, field => field.Key == "ttsModel").Description, StringComparison.Ordinal);
+			Assert.Contains("marin", Assert.Single(voiceFields, field => field.Key == "ttsVoice").Description, StringComparison.Ordinal);
+			Assert.Contains("1.5", Assert.Single(voiceFields, field => field.Key == "ttsSpeed").Description, StringComparison.Ordinal);
 			page.SetLanguage("en-US");
 			owner.UpdateLayout();
 			advanced = Assert.Single(presenter.GetVisualDescendants().OfType<Expander>());
 			Assert.Equal("Advanced voice settings", AutomationProperties.GetName(advanced));
+			Assert.Contains("Realtime", Assert.Single(voiceFields, field => field.Key == "ttsModel").Description, StringComparison.Ordinal);
+			Assert.Contains("capped at 1.5", Assert.Single(voiceFields, field => field.Key == "ttsSpeed").Description, StringComparison.Ordinal);
 			Assert.False(advanced.IsExpanded);
 			Assert.Contains(presenter.GetVisualDescendants().OfType<ProgressBar>(), level => AutomationProperties.GetName(level) == "Microphone level");
 		}

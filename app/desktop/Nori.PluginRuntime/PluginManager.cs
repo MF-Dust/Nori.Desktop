@@ -99,6 +99,9 @@ internal sealed class PluginManager : IAsyncDisposable
 	}
 
 	public IReadOnlyCollection<PluginInfo> Plugins => _plugins.Values.Select(CreateInfo).ToArray();
+
+	/// <summary>只构建目标插件的状态快照。</summary>
+	internal PluginInfo GetPluginInfo(string pluginId) => CreateInfo(GetRequiredHandle(pluginId));
 	public PluginPackageInstaller Installer => _installer;
 	internal bool IsSafeMode => _options.SafeMode;
 

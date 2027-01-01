@@ -324,14 +324,9 @@ public sealed class ProactiveScheduler : IDisposable
 		}
 		FocusPresence presence = _focus?.Invoke() ?? default;
 		FireDueReminders(instant.ToUnixTimeMilliseconds(), presence);
-		if (!FocusCompanionPolicy.AllowsProactiveCare(presence))
-		{
-			// 专注期间不发挂机关怀，但仍要看见用户回来，否则上一轮标记会把结束后的新挂机吃掉。
-			ObserveIdleActivity();
-			return;
-		}
-		CheckDailyGreetings(instant);
-		CheckIdle();
+		bool allowCare = FocusCompanionPolicy.AllowsProactiveCare(presence);
+		if (allowCare) CheckDailyGreetings(instant);
+		CheckIdle(allowCare);
 	}
 
 	private void FireDueReminders(long nowMs, FocusPresence presence)
@@ -383,8 +378,8 @@ public sealed class ProactiveScheduler : IDisposable
 		}
 	}
 
-	/// <summary>用户回来就结束上一轮挂机。专注期间也要调用，但不要在这里发消息。</summary>
-	private void ObserveIdleActivity()
+	/// <summary>专注期间仍检测用户返回并重置挂机状态，只有允许关怀时才发消息。</summary>
+	private void CheckIdle(bool allowCare)
 	{
 		bool enabled = ParseBool(_config.GetStringOr("proactive_idle_enabled", "true")) ?? true;
 		if (!enabled)
@@ -396,19 +391,11 @@ public sealed class ProactiveScheduler : IDisposable
 			ReadNumberConfig(_config, "proactive_idle_minutes", DefaultIdleMinutes) * 60);
 		double? idleSeconds = _idleSecondsProvider();
 		if (idleSeconds is not { } idle || idle < thresholdSeconds)
+		{
 			Interlocked.Exchange(ref _idleSessionFired, 0);
-	}
-
-	private void CheckIdle()
-	{
-		ObserveIdleActivity();
-		bool enabled = ParseBool(_config.GetStringOr("proactive_idle_enabled", "true")) ?? true;
-		if (!enabled) return;
-		double thresholdSeconds = Math.Max(1,
-			ReadNumberConfig(_config, "proactive_idle_minutes", DefaultIdleMinutes) * 60);
-		double? idleSeconds = _idleSecondsProvider();
-		if (idleSeconds is not { } idle || idle < thresholdSeconds) return;
-		if (Interlocked.Exchange(ref _idleSessionFired, 1) != 0) return;
+			return;
+		}
+		if (!allowCare || Interlocked.Exchange(ref _idleSessionFired, 1) != 0) return;
 
 		string[] texts = IsEnglish()
 			? [

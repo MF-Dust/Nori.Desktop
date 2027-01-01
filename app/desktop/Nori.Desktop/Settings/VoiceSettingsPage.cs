@@ -1,6 +1,7 @@
 using System.Text.Json;
 using static Nori.Desktop.Settings.SettingsLocalization;
 using Avalonia.Threading;
+using Nori.Core.Voice;
 using Nori.Core.Voice.Realtime;
 
 namespace Nori.Desktop.Settings;
@@ -58,16 +59,16 @@ public sealed class VoiceSettingsPage : SettingsPageBase
 		_ttsBaseUrl = AddField(general, "ttsBaseUrl", new("TTS 地址", "TTS base URL"), new("云服务或本地兼容服务地址。", "Cloud or local compatible service endpoint."), SettingsEditorKind.Text,
 			snapshot => SettingsSnapshotReader.String(snapshot, string.Empty, "voice", "ttsBaseUrl"), string.Empty,
 			(value, token) => ExecuteAsync("settings_update_voice", new { ttsBaseUrl = Convert.ToString(value)?.Trim() ?? string.Empty }, token));
-		_ttsModel = AddField(general, "ttsModel", new("TTS 模型", "TTS model"), new("填写服务商支持的模型 ID。", "Enter a model ID supported by the provider."), SettingsEditorKind.Text,
-			snapshot => SettingsSnapshotReader.String(snapshot, "tts-1", "voice", "ttsModel"), "tts-1",
+		_ttsModel = AddField(general, "ttsModel", new("TTS 模型", "TTS model"), new("填写服务商支持的模型 ID。OpenAI 默认使用 Realtime 语音模型；tts-1 系列仅用于迁移期兼容。", "Enter a model ID supported by the provider. OpenAI uses a Realtime voice model by default; tts-1 models are only for migration compatibility."), SettingsEditorKind.Text,
+			snapshot => SettingsSnapshotReader.String(snapshot, OpenAiTtsProvider.DefaultRealtimeModel, "voice", "ttsModel"), OpenAiTtsProvider.DefaultRealtimeModel,
 			(value, token) => ExecuteAsync("settings_update_voice", new { ttsModel = Convert.ToString(value)?.Trim() ?? string.Empty }, token));
 		AddField(general, "ttsApiKey", new("TTS 密钥", "TTS API key"), new("保存成功后输入框自动清空。", "The input is cleared after a successful save."), SettingsEditorKind.Password,
 			snapshot => SettingsSnapshotReader.SecretConfigured(snapshot, "voice", "hasTtsApiKey"), string.Empty,
 			(value, token) => ExecuteAsync("settings_update_voice", new { ttsApiKey = Convert.ToString(value)?.Trim() ?? string.Empty }, token), secret: true);
-		_ttsVoice = AddField(general, "ttsVoice", new("声音", "Voice"), new("填写服务商支持的声音名称。", "Enter a voice supported by the provider."), SettingsEditorKind.Text,
-			snapshot => SettingsSnapshotReader.String(snapshot, "nova", "voice", "ttsVoice"), "nova",
+		_ttsVoice = AddField(general, "ttsVoice", new("声音", "Voice"), new("填写服务商支持的声音名称。OpenAI Realtime 留空时默认使用 marin；旧 nova/fable/onyx 会分别改用 marin/ballad/cedar。", "Enter a voice supported by the provider. OpenAI Realtime uses marin when empty; legacy nova/fable/onyx map to marin/ballad/cedar."), SettingsEditorKind.Text,
+			snapshot => SettingsSnapshotReader.String(snapshot, OpenAiTtsProvider.DefaultRealtimeVoice, "voice", "ttsVoice"), OpenAiTtsProvider.DefaultRealtimeVoice,
 			(value, token) => ExecuteAsync("settings_update_voice", new { ttsVoice = Convert.ToString(value)?.Trim() ?? string.Empty }, token));
-		AddField(general, "ttsSpeed", new("语速", "Speech speed"), new("通常范围为 0.5 到 2。", "Usually between 0.5 and 2."), SettingsEditorKind.Number,
+		AddField(general, "ttsSpeed", new("语速", "Speech speed"), new("通常范围为 0.5 到 2；OpenAI Realtime 最高 1.5。", "Usually between 0.5 and 2; OpenAI Realtime is capped at 1.5."), SettingsEditorKind.Number,
 			snapshot => SettingsSnapshotReader.Number(snapshot, 1, "voice", "ttsSpeed"), 1,
 			(value, token) => ExecuteAsync("settings_update_voice", new { ttsSpeed = Convert.ToDouble(value).ToString(System.Globalization.CultureInfo.InvariantCulture) }, token),
 			minimum: 0.25, maximum: 4, increment: 0.05);
@@ -313,21 +314,39 @@ public sealed class VoiceSettingsPage : SettingsPageBase
 			baseUrl = address;
 		if (provider == "gemini")
 		{
-			if (model.Length == 0 || model == "tts-1") model = "gemini-3.1-flash-tts-preview";
-			if (voice.Length == 0 || voice is "nova" or "male-qn-qingse") voice = "Kore";
+			if (model.Length == 0
+				|| OpenAiTtsProvider.IsDeprecatedSpeechModel(model)
+				|| OpenAiTtsProvider.UsesRealtimeApi(model))
+			{
+				model = "gemini-3.1-flash-tts-preview";
+			}
+			if (voice.Length == 0 || voice == "male-qn-qingse" || OpenAiTtsProvider.IsKnownOpenAiVoice(voice)) voice = "Kore";
 		}
 		else if (provider == "minimax")
 		{
-			if (voice.Length == 0 || voice == "nova") voice = "male-qn-qingse";
+			if (voice.Length == 0 || voice == "Kore" || OpenAiTtsProvider.IsKnownOpenAiVoice(voice)) voice = "male-qn-qingse";
 		}
 		else if (provider == "indextts")
 		{
-			if (model.Length == 0 || model == "tts-1" || model.StartsWith("gemini-", StringComparison.Ordinal)) model = "IndexTeam/IndexTTS-2";
+			if (model.Length == 0
+				|| OpenAiTtsProvider.IsDeprecatedSpeechModel(model)
+				|| OpenAiTtsProvider.UsesRealtimeApi(model)
+				|| model.StartsWith("gemini-", StringComparison.Ordinal))
+			{
+				model = "IndexTeam/IndexTTS-2";
+			}
 		}
 		else if (provider == "openai")
 		{
-			if (model.StartsWith("gemini-", StringComparison.Ordinal) || model.StartsWith("IndexTeam/", StringComparison.Ordinal)) model = "tts-1";
-			if (voice is "male-qn-qingse" or "Kore") voice = "nova";
+			if (model.Length == 0
+				|| OpenAiTtsProvider.IsDeprecatedSpeechModel(model)
+				|| model.StartsWith("gemini-", StringComparison.Ordinal)
+				|| model.StartsWith("IndexTeam/", StringComparison.Ordinal))
+			{
+				model = OpenAiTtsProvider.DefaultRealtimeModel;
+			}
+			if (voice is "male-qn-qingse" or "Kore") voice = "";
+			if (OpenAiTtsProvider.UsesRealtimeApi(model)) voice = OpenAiTtsProvider.NormalizeRealtimeVoice(voice);
 		}
 		return (baseUrl, model, voice);
 	}

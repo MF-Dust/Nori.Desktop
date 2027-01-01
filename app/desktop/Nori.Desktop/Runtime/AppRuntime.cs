@@ -344,6 +344,7 @@ public sealed partial class AppRuntime : IAsyncDisposable
 	public async ValueTask DisposeAsync()
 	{
 		if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+		// 会话已关联应用生命周期，逐个重复取消会与工作线程释放会话竞争。
 		_lifetimeCts.Cancel();
 		_audioDevices.DevicesChanged -= OnAudioDevicesChanged;
 		_audioDevices.Dispose();
@@ -366,11 +367,6 @@ public sealed partial class AppRuntime : IAsyncDisposable
 		CancelPetInteractionSpeech();
 		if (Services.Automation is not null) Services.Automation.Changed -= OnAutomationChanged;
 		if (Services.Update is not null) Services.Update.StatusChanged -= OnUpdateStatusChanged;
-
-		foreach ((string _, AgentSessionState session) in _sessions)
-		{
-			session.Cts.Cancel();
-		}
 
 		foreach ((string _, PendingApproval approval) in _approvals)
 		{

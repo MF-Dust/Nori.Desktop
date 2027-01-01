@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Nori.Core.Configuration;
 using Nori.Core.Voice.Metrics;
+using Nori.Core.Voice.Stt;
 
 namespace Nori.Core.Voice;
 
@@ -32,6 +33,7 @@ public sealed class VoiceService : IDisposable
 	private readonly ConfigStore _config;
 	private readonly IAudioPlayback? _playback;
 	private readonly Func<IMicrophoneRecorder?> _recorderFactory;
+	private readonly Func<IRealtimeWebSocketTransport>? _realtimeTransportFactory;
 	private readonly SemaphoreSlim _queue = new(1, 1);
 	private readonly object _speechGate = new();
 	private readonly object _metricsGate = new();
@@ -65,6 +67,18 @@ public sealed class VoiceService : IDisposable
 		Func<IMicrophoneRecorder?> recorderFactory,
 		Nori.Core.Data.AppStoragePaths? paths = null,
 		VoiceMetricsTracker? metrics = null)
+		: this(httpClient, config, playback, recorderFactory, paths, metrics, null)
+	{
+	}
+
+	internal VoiceService(
+		HttpClient httpClient,
+		ConfigStore config,
+		IAudioPlayback? playback,
+		Func<IMicrophoneRecorder?> recorderFactory,
+		Nori.Core.Data.AppStoragePaths? paths,
+		VoiceMetricsTracker? metrics,
+		Func<IRealtimeWebSocketTransport>? realtimeTransportFactory)
 	{
 		_httpClient = httpClient;
 		_config = config;
@@ -72,6 +86,7 @@ public sealed class VoiceService : IDisposable
 		_recorderFactory = recorderFactory;
 		_paths = paths;
 		_metrics = metrics;
+		_realtimeTransportFactory = realtimeTransportFactory;
 	}
 
 	private readonly Nori.Core.Data.AppStoragePaths? _paths;
@@ -186,15 +201,24 @@ public sealed class VoiceService : IDisposable
 			{
 				// IndexTTS-2 整段一次合成（避免长回复拆成多段触发多次 API 调用撞限流）；
 				// 其余 provider 保持按句切段、边合成边播放。
-				IReadOnlyList<string> chunks = ResolveProviderName() == "indextts"
+				string providerName = ResolveProviderName();
+				IReadOnlyList<string> chunks = providerName == "indextts"
 					? [sanitized]
 					: SentenceChunker.Split(sanitized);
 				if (chunks.Count == 0) return;
-				// 仅在当前轮次真正持有播放队列期间绑定 Stop，避免跨轮次误停新接管的播放。
-				using CancellationTokenRegistration stopRegistration = speechCts.Token.Register(
-					static state => ((IAudioPlayback)state!).Stop(),
-					player);
-				await RunPipelineAsync(player, chunks, options, speechCts.Token);
+				ITtsProvider provider = CreateProvider(providerName);
+				try
+				{
+					// 仅在当前轮次真正持有播放队列期间绑定 Stop，避免跨轮次误停新接管的播放。
+					using CancellationTokenRegistration stopRegistration = speechCts.Token.Register(
+						static state => ((IAudioPlayback)state!).Stop(),
+						player);
+					await RunPipelineAsync(player, chunks, options, speechCts.Token, provider, providerName);
+				}
+				finally
+				{
+					await DisposeProviderAsync(provider).ConfigureAwait(false);
+				}
 			}
 			finally
 			{
@@ -225,7 +249,9 @@ public sealed class VoiceService : IDisposable
 		IAudioPlayback player,
 		IReadOnlyList<string> chunks,
 		TtsSynthesizeOptions? options,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		ITtsProvider provider,
+		string providerName)
 	{
 		using CancellationTokenSource pipelineCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		Channel<EncodedAudio> audioChannel = Channel.CreateBounded<EncodedAudio>(new BoundedChannelOptions(VoiceAudioLimits.SynthesisQueueCapacity)
@@ -253,7 +279,7 @@ public sealed class VoiceService : IDisposable
 					pipelineCts.Token.ThrowIfCancellationRequested();
 					// 先等队列出现空位再发起合成请求，严格限制预取在途与内存占用。
 					if (!await audioChannel.Writer.WaitToWriteAsync(pipelineCts.Token).ConfigureAwait(false)) break;
-					EncodedAudio audio = await SynthesizeAsync(chunk, options, pipelineCts.Token);
+					EncodedAudio audio = await SynthesizeCoreAsync(chunk, options, pipelineCts.Token, provider, providerName);
 					int count = Interlocked.Increment(ref synthesizedCount);
 					DateTimeOffset? synthesizedAt;
 					DateTimeOffset? playbackAt;
@@ -384,37 +410,64 @@ public sealed class VoiceService : IDisposable
 		SynthesizeCoreAsync(text.Trim(), options, cancellationToken);
 
 	private async Task<EncodedAudio> SynthesizeCoreAsync(
-		string text, TtsSynthesizeOptions? options, CancellationToken cancellationToken)
+		string text,
+		TtsSynthesizeOptions? options,
+		CancellationToken cancellationToken,
+		ITtsProvider? sharedProvider = null,
+		string? sharedProviderName = null)
 	{
 		if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("合成文本不能为空");
 		// 合成前清洗颜文字/装饰符号（AI 回复常带 (๑•̀ㅂ•́)و✧ 等，会被 TTS 读成怪声）。
 		// 清洗后再算缓存 key，避免脏文本占缓存。
 		text = VoiceTextSanitizer.StripKaomoji(text);
 		if (string.IsNullOrWhiteSpace(text)) throw new InvalidOperationException("合成文本清洗后为空");
-		string providerName = ResolveProviderName();
-		ITtsProvider provider = CreateProvider(providerName);
-		TtsSynthesizeOptions merged = MergeOptions(options);
-		// indextts 的音色由模板驱动：解析出真实 voice_id，让缓存 key 用实际音色，
-		// 换模板后不会命中旧模板的合成缓存。
-		if (provider is IndexTtsProvider indexTts
-			&& _config.GetStringOr("indextts_template_audio", "").Trim() is {Length: > 0})
+		string providerName = sharedProviderName ?? ResolveProviderName();
+		ITtsProvider provider = sharedProvider ?? CreateProvider(providerName);
+		bool ownsProvider = sharedProvider is null;
+		try
 		{
-			string resolvedVoice = await indexTts.ResolveTemplateVoiceAsync(cancellationToken);
-			merged = merged with {Voice = resolvedVoice};
-		}
-		string endpoint = ResolveProviderEndpoint(providerName);
-		// IndexTTS 的情绪强度会改变音频结果，也要参与缓存身份；这样配置从任何入口变化都不会命中旧音频。
-		if (provider is IndexTtsProvider cacheAwareIndexTts)
-		{
-			endpoint = $"{endpoint}:{cacheAwareIndexTts.GetSynthesisCacheVariant()}";
-		}
-		string key = AudioSynthesisCache.CreateKey(endpoint, merged.Voice, merged.Speed, text, merged.EmotionText);
-		if (SynthesisCache.TryGet(key, out EncodedAudio cached)) return cached;
+			TtsSynthesizeOptions merged = MergeOptions(options);
+			// indextts 的音色由模板驱动：解析出真实 voice_id，让缓存 key 用实际音色，
+			// 换模板后不会命中旧模板的合成缓存。
+			if (provider is IndexTtsProvider indexTts
+				&& _config.GetStringOr("indextts_template_audio", "").Trim() is {Length: > 0})
+			{
+				string resolvedVoice = await indexTts.ResolveTemplateVoiceAsync(cancellationToken);
+				merged = merged with {Voice = resolvedVoice};
+			}
+			string endpoint = ResolveProviderEndpoint(providerName);
+			// IndexTTS 的情绪强度会改变音频结果，也要参与缓存身份；这样配置从任何入口变化都不会命中旧音频。
+			if (provider is IndexTtsProvider cacheAwareIndexTts)
+			{
+				endpoint = $"{endpoint}:{cacheAwareIndexTts.GetSynthesisCacheVariant()}";
+			}
+			string key = AudioSynthesisCache.CreateKey(endpoint, merged.Voice, merged.Speed, text, merged.EmotionText);
+			if (SynthesisCache.TryGet(key, out EncodedAudio cached)) return cached;
 
-		EncodedAudio audio = await provider.SynthesizeAsync(text, merged, cancellationToken);
-		EncodedAudio validated = AudioMime.ValidateEncoded(audio.Bytes, audio.Mime);
-		SynthesisCache.Put(key, validated);
-		return validated;
+			EncodedAudio audio = await provider.SynthesizeAsync(text, merged, cancellationToken);
+			EncodedAudio validated = AudioMime.ValidateEncoded(audio.Bytes, audio.Mime);
+			SynthesisCache.Put(key, validated);
+			return validated;
+		}
+		finally
+		{
+			if (ownsProvider)
+			{
+				await DisposeProviderAsync(provider).ConfigureAwait(false);
+			}
+		}
+	}
+
+	private static async Task DisposeProviderAsync(ITtsProvider provider)
+	{
+		if (provider is IAsyncDisposable asyncDisposable)
+		{
+			await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+		}
+		else if (provider is IDisposable disposable)
+		{
+			disposable.Dispose();
+		}
 	}
 
 	private TtsSynthesizeOptions MergeOptions(TtsSynthesizeOptions? options) => new()
@@ -439,7 +492,13 @@ public sealed class VoiceService : IDisposable
 				: "https://api.modelverse.cn/v1",
 			_ => _config.GetStringOr("tts_base_url", "https://api.openai.com/v1"),
 		};
-		return $"{providerName}:{endpoint.Trim().TrimEnd('/') }";
+		string cacheIdentity = $"{providerName}:{endpoint.Trim().TrimEnd('/') }";
+		// OpenAI/Gemini/IndexTTS 的模型会改变实际合成结果；模型迁移时不能命中旧协议或旧模型的缓存。
+		if (providerName is "openai" or "gemini" or "indextts")
+		{
+			cacheIdentity += $":model={_config.GetStringOr("tts_model", "").Trim()}";
+		}
+		return cacheIdentity;
 	}
 
 	/// <summary>按名称构造 TTS 提供商。</summary>
@@ -450,7 +509,7 @@ public sealed class VoiceService : IDisposable
 		"indextts" => new IndexTtsProvider(_httpClient, _config, _paths),
 		"gpt_sovits" => new GptSoVitsTtsProvider(_httpClient, _config),
 		"custom" => new CustomHttpTtsProvider(_httpClient, _config),
-		"openai" => new OpenAiTtsProvider(_httpClient, _config),
+		"openai" => new OpenAiTtsProvider(_httpClient, _config, _realtimeTransportFactory),
 		_ => throw new InvalidOperationException("不支持当前 TTS 服务商，请在语音设置中重新选择"),
 	};
 

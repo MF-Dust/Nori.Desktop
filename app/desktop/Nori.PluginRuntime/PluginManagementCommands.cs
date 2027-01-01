@@ -99,8 +99,7 @@ internal sealed class PluginManagementCommands
 		if (string.IsNullOrWhiteSpace(packagePath)) return new PluginInstallResultDto(true, null);
 
 		PluginManifest manifest = await _manager.InstallAsync(packagePath, cancellationToken).ConfigureAwait(false);
-		PluginInfo info = _manager.Plugins.Single(item => string.Equals(item.Id, manifest.Id, StringComparison.Ordinal));
-		return new PluginInstallResultDto(false, ToDto(info));
+		return new PluginInstallResultDto(false, ToDto(_manager.GetPluginInfo(manifest.Id)));
 	}
 
 	private async Task<PluginListItemDto> EnableAsync(JsonElement args, CancellationToken cancellationToken)
@@ -108,7 +107,7 @@ internal sealed class PluginManagementCommands
 		if (_manager.IsSafeMode) throw new PluginException(PluginErrorCodes.SafeModeDisabled, "安全模式下不允许启用插件");
 		string id = RequiredId(args);
 		await _manager.EnableAsync(id, cancellationToken).ConfigureAwait(false);
-		return ToDto(Find(id));
+		return ToDto(_manager.GetPluginInfo(id));
 	}
 
 	/// <summary>
@@ -120,14 +119,14 @@ internal sealed class PluginManagementCommands
 		if (_manager.IsSafeMode) throw new PluginException(PluginErrorCodes.SafeModeDisabled, "安全模式下不允许重新加载插件");
 		string id = RequiredId(args);
 		await _manager.ReloadAsync(id, cancellationToken).ConfigureAwait(false);
-		return ToDto(Find(id));
+		return ToDto(_manager.GetPluginInfo(id));
 	}
 
 	private async Task<PluginListItemDto> DisableAsync(JsonElement args, CancellationToken cancellationToken)
 	{
 		string id = RequiredId(args);
 		await _manager.DisableAsync(id, cancellationToken).ConfigureAwait(false);
-		return ToDto(Find(id));
+		return ToDto(_manager.GetPluginInfo(id));
 	}
 
 	private async Task<PluginUninstallResultDto> UninstallAsync(JsonElement args, CancellationToken cancellationToken)
@@ -137,8 +136,6 @@ internal sealed class PluginManagementCommands
 		PluginUninstallResult result = await _manager.UninstallAsync(id, deleteData, cancellationToken).ConfigureAwait(false);
 		return new PluginUninstallResultDto(result.Success, result.RequiresRestart, result.Plugin is null ? null : ToDto(result.Plugin));
 	}
-
-	private PluginInfo Find(string id) => _manager.Plugins.Single(item => string.Equals(item.Id, id, StringComparison.Ordinal));
 
 	private PluginListItemDto ToDto(PluginInfo info)
 	{

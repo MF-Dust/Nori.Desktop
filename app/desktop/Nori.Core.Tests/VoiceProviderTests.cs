@@ -49,6 +49,27 @@ public class VoiceProviderTests : IDisposable
 	}
 
 	[Fact]
+	public async Task OpenAI旧Speech接口错误不回显ApiKey()
+	{
+		const string secret = "sk-legacy-tts-secret"; // nosemgrep
+		_config.Set("tts_base_url", new ConfigValue.Text("https://api.openai.com/v1"));
+		_config.Set("tts_model", new ConfigValue.Text("tts-1"));
+		_config.Set("tts_api_key", new ConfigValue.Text(secret));
+		RecordingHandler handler = new(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
+		{
+			Content = new StringContent($"{{\"error\":{{\"message\":\"Incorrect API key provided: {secret}\"}}}}"),
+		});
+		using HttpClient client = new(handler);
+		OpenAiTtsProvider provider = new(client, _config);
+
+		VoiceProviderException error = await Assert.ThrowsAsync<VoiceProviderException>(() =>
+			provider.SynthesizeAsync("你好", new TtsSynthesizeOptions(), CancellationToken.None));
+
+		Assert.Equal(VoiceFailureKind.HttpRejected, error.FailureKind);
+		Assert.DoesNotContain(secret, error.ToString(), StringComparison.Ordinal);
+	}
+
+	[Fact]
 	public async Task GPTSoVITS_POST显式请求非流式WAV()
 	{
 		RecordingHandler handler = new(_ => new HttpResponseMessage(HttpStatusCode.OK)

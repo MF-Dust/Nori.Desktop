@@ -22,10 +22,20 @@ public sealed class ModelsDevIndex
 	];
 
 	private readonly Dictionary<string, ProviderEntry> _providers;
+	private readonly ProviderEntry[] _preferredOrder;
+	private readonly ILookup<string?, ProviderEntry> _byHost;
 
 	private ModelsDevIndex(Dictionary<string, ProviderEntry> providers, DateTimeOffset fetchedAt)
 	{
 		_providers = providers;
+		_preferredOrder = providers.Values
+			.OrderBy(provider => Array.IndexOf(PreferredProviders, provider.Id.ToLowerInvariant()) is var index and >= 0 ? index : int.MaxValue)
+			.ThenBy(provider => provider.Id, StringComparer.Ordinal)
+			.ToArray();
+		_byHost = providers.Values.OrderBy(provider => provider.Id, StringComparer.Ordinal)
+			.ToLookup(provider => ChatEndpoint.TryCreateHttpUri(provider.Api, out Uri? api) ? api!.Host : null,
+				StringComparer.OrdinalIgnoreCase);
+		ModelCount = providers.Values.Sum(provider => provider.Models.Count);
 		FetchedAt = fetchedAt;
 	}
 
@@ -33,7 +43,7 @@ public sealed class ModelsDevIndex
 	public DateTimeOffset FetchedAt { get; }
 
 	/// <summary>收录的模型总数。</summary>
-	public int ModelCount => _providers.Values.Sum(provider => provider.Models.Count);
+	public int ModelCount { get; }
 
 	/// <summary>解析 models.dev 的 api.json 原文。格式不符时抛 JsonException / InvalidDataException。</summary>
 	public static ModelsDevIndex ParseSource(string json, DateTimeOffset fetchedAt)
@@ -95,14 +105,12 @@ public sealed class ModelsDevIndex
 		int slash = normalized.LastIndexOf('/');
 		if (slash >= 0 && slash < normalized.Length - 1) candidates.Add(normalized[(slash + 1)..]);
 
-		string? host = ChatEndpoint.TryCreateHttpUri(baseUrl, out Uri? uri) ? uri!.Host : null;
-		List<ProviderEntry> scoped = [];
-		if (host is not null)
+		if (ChatEndpoint.TryCreateHttpUri(baseUrl, out Uri? uri))
 		{
-			scoped.AddRange(_providers.Values
-				.Where(provider => provider.Api is { } api && ChatEndpoint.TryCreateHttpUri(api, out Uri? apiUri)
-					&& string.Equals(apiUri!.Host, host, StringComparison.OrdinalIgnoreCase))
-				.OrderBy(provider => provider.Id, StringComparer.Ordinal));
+			foreach (ProviderEntry provider in _byHost[uri!.Host])
+			{
+				if (MatchIn(provider, candidates) is { } found) return found;
+			}
 		}
 		string native = protocol switch
 		{
@@ -110,25 +118,14 @@ public sealed class ModelsDevIndex
 			LlmProvider.Google => "google",
 			_ => "openai",
 		};
-		if (_providers.TryGetValue(native, out ProviderEntry? nativeProvider) && !scoped.Contains(nativeProvider))
-		{
-			// 自建代理的主机认不出服务商，但协议本身说明了模型大概率来自哪家。
-			scoped.Add(nativeProvider);
-		}
+		if (_providers.TryGetValue(native, out ProviderEntry? nativeProvider)
+			&& MatchIn(nativeProvider, candidates) is { } nativeMatch) return nativeMatch;
 
-		foreach (ProviderEntry provider in scoped)
-		{
-			if (MatchIn(provider, candidates) is { } found) return found;
-		}
-
-		IEnumerable<ProviderEntry> ordered = _providers.Values
-			.OrderBy(provider => Array.IndexOf(PreferredProviders, provider.Id.ToLowerInvariant()) is var index and >= 0 ? index : int.MaxValue)
-			.ThenBy(provider => provider.Id, StringComparer.Ordinal);
-		foreach (ProviderEntry provider in ordered)
+		foreach (ProviderEntry provider in _preferredOrder)
 		{
 			if (Exact(provider, candidates) is { } found) return found;
 		}
-		foreach (ProviderEntry provider in ordered)
+		foreach (ProviderEntry provider in _preferredOrder)
 		{
 			if (Prefixed(provider, candidates) is { } found) return found;
 		}
@@ -142,8 +139,10 @@ public sealed class ModelsDevIndex
 	{
 		foreach (string candidate in candidates)
 		{
-			ModelCapabilities? match = provider.Models.FirstOrDefault(model => string.Equals(model.ModelId, candidate, StringComparison.OrdinalIgnoreCase));
-			if (match is not null) return match;
+			foreach (ModelCapabilities model in provider.Models)
+			{
+				if (string.Equals(model.ModelId, candidate, StringComparison.OrdinalIgnoreCase)) return model;
+			}
 		}
 		return null;
 	}
@@ -153,11 +152,14 @@ public sealed class ModelsDevIndex
 	{
 		foreach (string candidate in candidates)
 		{
-			ModelCapabilities? match = provider.Models
-				.Where(model => model.ModelId.Length >= 3
-					&& candidate.StartsWith(model.ModelId + "-", StringComparison.OrdinalIgnoreCase))
-				.OrderByDescending(model => model.ModelId.Length)
-				.FirstOrDefault();
+			ModelCapabilities? match = null;
+			foreach (ModelCapabilities model in provider.Models)
+			{
+				int length = model.ModelId.Length;
+				if (length < 3 || length >= candidate.Length || candidate[length] != '-') continue;
+				if (length > (match?.ModelId.Length ?? 0) && candidate.StartsWith(model.ModelId, StringComparison.OrdinalIgnoreCase))
+					match = model;
+			}
 			if (match is not null) return match;
 		}
 		return null;

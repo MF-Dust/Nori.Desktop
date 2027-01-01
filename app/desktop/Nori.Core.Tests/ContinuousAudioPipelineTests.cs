@@ -198,6 +198,18 @@ public sealed class ContinuousAudioPipelineTests
 	}
 
 	[Fact]
+	public async Task BoundedAudioQueue中止时即使取消信号尚未传到读端也不能正常结束()
+	{
+		using BoundedAudioQueue queue = new();
+		await using var reader = queue.ReadAllAsync(CancellationToken.None).GetAsyncEnumerator();
+		Task<bool> pending = reader.MoveNextAsync().AsTask();
+
+		queue.ClearAndAbort();
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+	}
+
+	[Fact]
 	public void BoundedAudioQueue限制单轮总时长不超过上限()
 	{
 		using BoundedAudioQueue queue = new(maxBufferedBytes: 4 * 1024 * 1024, maxChunks: 256, maxDurationMilliseconds: 100);

@@ -243,7 +243,8 @@ internal sealed class BoundedAudioQueue : IDisposable
 
 	private void DrainAndClearLocked()
 	{
-		_channel.Writer.TryComplete();
+		// 取消令牌在锁外才触发，读端不能先把中止当成正常结束并提交音频。
+		_channel.Writer.TryComplete(new OperationCanceledException());
 		while (_channel.Reader.TryRead(out float[]? pending))
 			Array.Clear(pending);
 		_currentBytes = 0;
